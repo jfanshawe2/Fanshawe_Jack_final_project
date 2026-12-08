@@ -678,3 +678,40 @@ policies on random missions up to 5 m/s, with the same reward (v2), iteration ru
      7.0, many drones 8.7, memory 9.0 cm), mean abs yaw under 10°.
   3. The stage 1 course: P8 (one drone) or X9 (many, memory), plus P10, pass.
   4. If a policy fails, training length or settings may change and it is retrained. Every attempt goes in DEV_LOG.
+
+### 10.7 Interfaces (before code, for the test-writer; no behaviour or tolerance change)
+
+- `drone.trajectory.course_b_mission(V)`: a `Mission`-like object with `sample(t)`, `phase(t)`, `total_time`,
+  `wall_x = (4.0, 8.0, 12.0)` and `V`. Phases: `start`, `up`, `settle`, `ramp_up`, `cruise`, `ramp_down`, `hold`.
+  - The ramp-up starts at x = 0 at t = 4 s. Its velocity is V·s(τ) with τ = (t − 4)/T_r, where s is the
+    minimum-jerk blend 10τ³ − 15τ⁴ + 6τ⁵, so it covers V·T_r/2.
+  - The cruise length is 15 − V·T_r. The ramp-down mirrors the ramp-up.
+  - Ramp duration T_r = min(2, 4/V) s. A ramp therefore covers V·T_r/2 ≤ 2 m, and every wall lies in the cruise
+    section. 10.1's "over the first 2 s" means at most 2 s.
+- `build_model("course_b")` loads `assets/scene_course_b.xml`.
+- `drone.perception.Opening(y, z, x=3.6)`: x is added with a default, so stage 5 code is unchanged.
+  `sample_openings(seed, walls=(4.0, 8.0, 12.0))` → a tuple of `Opening`, drawn with `np.random.default_rng(seed)` as
+  y₁, z₁, y₂, z₂, y₃, z₃ (same ranges as 9.1).
+- `place_openings(model, openings)` edits the geoms `wall{i}_*` (i = 1, 2, 3) and refits the BVH.
+- `MultiStereoSensor(spec, openings, seed=0, dt=0.002)` holds one `StereoSensor` per opening, seeded with
+  `np.random.default_rng([seed, i])`.
+  - `.step(k, p)` returns the list of wall indices (0-based) whose estimate changed this step.
+  - `.estimates` is a list of (3,) arrays or None; `.sensors` is the per-wall `StereoSensor` list.
+- `MultiWallReplanner(base)`: it has `sample(t)`, `phase(t)` and `total_time`.
+  - `.active_wall(t)` is the index of the first wall with nominal x(t) < wall_x + 0.35, or None after the last wall.
+  - `.tick(t, estimates)` is called every step. On a change of active wall it re-plans immediately (as a first
+    sighting) to that wall's estimate, or to (wall_x, 0, 1.2) if there is none.
+  - `.update(t, i, estimate)` re-plans only if i is the active wall (9.10 rules) and returns True if it re-planned.
+  - `.replan_times`, `.deadline` and `.target` are as in 9.8.
+- `drone.sim.run(..., perception=(spec, openings))` with a tuple of openings (course B) uses `place_openings`,
+  `MultiStereoSensor` and `MultiWallReplanner`. Each step it calls `tick`, then `update` for each changed wall. A
+  single `Opening` keeps the stage 5 path.
+- `drone.sim.metrics(log, openings)` with a tuple adds:
+  - `miss_y_i` and `miss_z_i` (i = 1, 2, 3), as in 9.8;
+  - `walls_passed`: the number of walls whose x the drone crossed before its first wall contact (all crossed walls
+    if there is no contact).
+- `drone.sweep.run_course_b_sweep(make_controller, cases, n_runs, processes=1)`. `cases` is a dict from label to
+  (V, SensorSpec). Run i uses `sample_openings(i)` and seed i. Rows have `label`, `V`, `seed`, `openings`
+  (a list of (y, z)) and the metrics.
+- `run_course_b.py`: `--experiment {speed,weather,preview,all} --controllers … --runs 20 --processes 9
+  --plot-only`. The PPO entries use the `_fast` models (10.6).
