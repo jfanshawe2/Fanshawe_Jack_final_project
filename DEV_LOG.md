@@ -69,6 +69,106 @@ heights (with air the drone must end more than 1 cm higher).
 
 **After the fixes:** 33 passed. Course: geometric max 1.08 cm, LQR max 2.04 cm, both successful, no wall contact.
 
+## Stage 2: MPPI (2026-12-07)
+
+Tests were written from SPEC_MPPI.md (now SPEC section 6) by a separate agent that did not see the MPPI code.
+
+### F2. First MPPI flips the drone over
+
+- **Symptom:** course run with λ = 0.5 and σ = (2.0 N, 1.0, 1.0, 0.5 rad/s): max tilt 179.9°, 29086 ground-contact
+  steps, success False. Hover hold: final error 2.08 m.
+- **Hypotheses:** (1) rate-loop sign or frame error; (2) wrong rotation update in the internal model; (3) planner
+  clock out of step with the mission; (4) weights collapsing onto single noisy samples.
+- **Evidence:**
+  - (1) ruled out: a fixed hover plan holds hover exactly, and a 0.5 rad/s pitch-rate command pitches the right way
+    (4.4° in 0.2 s against 5.7° ideal, lagging through the rate loop).
+  - (4) confirmed: planning repeatedly from a perfect hover, one sample took 55–99% of the weight, and the plan
+    random-walked (body-rate commands up to 3 rad/s within 5 iterations).
+- **Root cause:** λ was far too small for the cost spread (best sample 6, mean 280), and σ was so wide that most
+  futures tipped over.
+- **Fix:** narrower noise σ = (1.0, 0.3, 0.3, 0.15). λ = 2 then held hover (0.9 cm), but see F3.
+
+### F3. MPPI diverges late in the course (weights collapse as costs grow)
+
+- **Symptom:** after the stale-state fix (B1), λ = 2 drifted during "through" and diverged in "hold": z error 9.8 cm
+  at 11 s, 1.75 m at 15 s.
+- **Hypotheses:** (1) heading drifts because yaw is not in the cost; (2) planner clock drift; (3) the effective
+  sample size collapses once costs rise.
+- **Evidence:**
+  - (2) ruled out: the controller clock equals sim time at every replan.
+  - (1) partly: yaw drifted to −29°.
+  - (3) confirmed: effective sample size went 97 at 5 s → 12 at 11 s → 1.0 at 14 s.
+- **Root cause:** a fixed λ suits only one cost scale. When the drone falls behind, the cost spread grows, and the
+  weights put everything on one noisy sample.
+- **Fix:** adaptive temperature: λ is set each update so about 32 samples share the weight (SPEC 6.4); yaw error is
+  added to the cost.
+- **Result:** course success on 6 of 6 runs tried (ESS 32, 64 and 128, seeds 0 and 1). The default (ESS 32) gives
+  max error 5.6 cm.
+- **Prevention:** M6 and M7 run the default controller on hover hold and the full course.
+
+### F4. MPPI only passed on lucky seeds
+
+- **Symptom:** asked why MPPI was ~5x worse than the classical controllers, I varied one thing at a time over 3 seeds.
+  Every expected improvement made it worse: air off 20.3 cm max error, 4x samples 7.8 cm, 50 Hz replanning 11.4 cm,
+  half the noise 25.0 cm, stiffer rate loop 74.2 cm, against 5.9 cm for the baseline. Over 5 seeds the baseline
+  itself succeeded only 3/5 times (worst 1.84 m). The "6/6" in F3 was lucky seeds.
+- **Hypotheses:** (1) the plan accumulates sampling noise like a random walk, because each update adds a noisy
+  weighted average and the plan carries over; (2) step-to-step jitter in the sampled futures; (3) the internal model's
+  missing drag and rate lag.
+- **Evidence:** (3) ruled out: removing the drag mismatch (air off) made it worse, not better. Over 5 seeds:
+
+  | Variant | Mean max error | Worst max error | Success |
+  |---|---|---|---|
+  | Baseline | 42.7 cm | 1.84 m | 3/5 |
+  | Nominal sample (keep the current plan as one sample) | 40.9 cm | — | 4/5 |
+  | Smooth noise 0.8 | 5.1 cm | 6.8 cm | 5/5 |
+  | Both | 4.6 cm | 6.5 cm | 5/5 |
+  | Both, K = 4096, ESS 256, smooth 0.9 | 3.6 cm | 4.0 cm | 5/5 |
+
+- **Root cause:** uncorrelated noise at every horizon step made sampled futures jittery. Updating from a few of them
+  each replan fed that jitter into the plan.
+- **Fix:** noise low-passed along the horizon (`smooth=0.8`) and the current plan kept as sample 0
+  (`include_nominal=True`), as standard in MPPI practice. The defaults stay at K = 1024 for speed (about 6 s per course).
+- **Remaining:** about 2.3 cm steady height offset in the final hover. MPPI has no integral action, which is
+  typical of the method, not a bug.
+- **Prevention:** `test_F4_mppi_course_on_five_seeds` requires success on seeds 0–4, not one lucky seed.
+
+### D2. Bandwidth matching (student decision: "whatever is realistic for a drone")
+
+The geometric defaults (position ω_n = 2.5 rad/s, ζ = 0.9; attitude 18 rad/s, ζ = 0.8) are realistic for a ~1.3 kg
+quadrotor. LQR's slowest poles were −1.24 ± 1.1j, much slower. Its Bryson weights were tuned (Nelder–Mead on the
+closed-loop poles) so the position poles are −2.25 ± 1.09j on all three axes (exactly ω_n 2.5, ζ 0.9), with attitude
+14–18 rad/s. LQR max course error: 2.04 → 1.17 cm.
+
+### D3. Preview (student decision)
+
+MPPI sees 1 s of the path ahead; the geometric and LQR controllers use the reference at the current time. Kept as is.
+The "how far ahead" experiment will vary preview for all controllers.
+
+### Stage 2 review (fresh agent)
+
+- No correctness bugs. Verified: the update rule, ESS formula, batched Rodrigues (error 2e-14 against scipy expm),
+  row-major indices, replan timing, rate loop, no hidden information.
+- **R1** (preview not equal): see D3, recorded as a decision.
+- **R2** (controller single-use): one instance reused for a second run gave max error 3.70 m, because its clock
+  started at 17 s. Fixed with `reset()`, called by `sim.run`. Test: `test_stage2_R2_mppi_controller_reusable_across_runs`.
+- **R3** (adaptive temperature untested): added `test_stage2_R3_adaptive_temperature_hits_target_ess`. That test
+  caught a 0/0 for equal costs in my N1 change; fixed.
+- **N1** (absolute lower bound in the temperature search): made relative.
+- **N3** (`--controller mppi` overwrote the other results): the metrics are now merged.
+- **N5** (stale SPEC_MPPI.md references): fixed.
+
+**Test status:** the first run of `tests/test_mppi.py` (against the F2 version) gave 2 failed, 8 passed (M6, M7).
+After F2–F4, D2 and the review fixes: **46 passed** (all stages).
+
+**Course with all three controllers (seed 0):**
+
+| Controller | Max error | RMS error | Final error | Max tilt | Wall contacts |
+|---|---|---|---|---|---|
+| Geometric | 1.08 cm | 0.38 cm | 0.00 cm | 4.8° | 0 |
+| LQR (bandwidth-matched) | 1.17 cm | 0.45 cm | 0.00 cm | 4.8° | 0 |
+| MPPI (smooth noise) | 6.45 cm | 2.41 cm | 2.94 cm | 7.7° | 0 |
+
 ### Notes
 
 - Writing an mp4 straight into the OneDrive folder truncated it to 48 bytes on the second run. `run_course.py` now

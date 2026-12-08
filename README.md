@@ -3,8 +3,8 @@
 MECE 4990 final project: which drone controller still flies when the drone isn't what the controller thinks it is?
 Proposal and slides are in `docs/`. The specification, with every oracle and tolerance, is `SPEC.md`.
 
-**Stage 1 (now):** MuJoCo simulation of a Skydio X2 quadrotor, the test course, and the two classical
-controllers (geometric and LQR). MPPI, PPO, the general AI models and the faults come next.
+**Done:** MuJoCo simulation of a Skydio X2 quadrotor, the test course, the two classical controllers (geometric and
+LQR) and MPPI. **Next:** PPO, the general AI models, and the faults.
 
 ## Setup
 
@@ -18,8 +18,8 @@ uv pip install -r requirements.txt
 ## Run
 
 ```
-python run_course.py            # both controllers through the course: scores + plots in results/
-python run_course.py --video    # also results/geometric.mp4 and results/lqr.mp4
+python run_course.py            # all controllers through the course: scores + plots in results/
+python run_course.py --video    # also results/<controller>.mp4
 pytest -q                       # the oracle tests (SPEC section 4)
 ```
 
@@ -38,6 +38,8 @@ drone/mixer.py     rotor thrusts <-> total thrust and body moment
 drone/trajectory.py  minimum-jerk moves and the standard course
 drone/controllers/geometric.py  geometric controller (Lee et al., 2010)
 drone/controllers/lqr.py        hover LQR
+drone/controllers/mppi.py       MPPI: samples thrust/body-rate plans with its own model, plus a rate loop
+drone/mppi_core.py              generic MPPI update (knows nothing about drones)
 drone/sim.py       run a controller through a mission, log and score it
 run_course.py      fly the course, print scores, save plots and videos
 tests/             oracle tests, written from SPEC.md by a separate agent

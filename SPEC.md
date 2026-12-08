@@ -1,7 +1,7 @@
-# SPEC: When the Drone Is Wrong (stage 1: classical controllers)
+# SPEC: When the Drone Is Wrong
 
-Stage 1 builds the simulation, the test course and the two classical controllers (geometric and LQR).
-MPPI, PPO and the general AI models come later. The tolerances below are fixed before any results
+Stage 1 builds the simulation, the test course and the two classical controllers (geometric and LQR). Stage 2 adds
+MPPI (section 6). PPO and the general AI models come later. The tolerances below are fixed before any results
 exist and must not be loosened to make a test pass (proposal, "Why this workflow").
 
 ## 1. Conventions
@@ -79,8 +79,86 @@ Raised by the test-writer as ambiguous; these record what the implementation doe
 - `State.p` and `State.v` are the centre of mass. `rpy` uses the Z-Y-X convention, so near hover with yaw 0,
   x'' = g·pitch and y'' = −g·roll.
 - "Steady hover" for O9 means the last 0.5 s of the O8 run. `final_error` is the error at the last logged sample.
+- **Bandwidth matching (student: "whatever is realistic for a drone", 2026-12-07):** the geometric controller's defaults
+  (position ω_n = 2.5 rad/s, ζ = 0.9; attitude ω_n = 18 rad/s, ζ = 0.8) are realistic for a ~1.3 kg quadrotor, and the
+  LQR's default weights are tuned so its closed-loop poles match (position −2.25 ± 1.09j on every axis, attitude
+  14–18 rad/s). DEV_LOG D2.
 - O3 revised (student-approved, 2026-12-07): the vacuum oracle is checked with the air off; the air stays on in
   every other run (MuJoCo's wind needs it). The tolerance is unchanged. See DEV_LOG F1.
 - LQR gets the same reference acceleration as the geometric controller (student: "whatever is best"), to keep the
   proposal's "same information" rule: `LQRController(params, Q=None, R=None, feedforward=True)`. With feedforward
   the reference state includes the tilt the path needs (pitch = a_x/g, roll = −a_y/g) and δf gets m·a_z.
+
+## 6. Stage 2: MPPI, the "Monte Carlo" controller
+
+Tolerances in 6.3 were fixed before any MPPI results.
+
+
+### 6.1 What it does
+
+Model Predictive Path Integral control (Williams et al., 2017). Every planning step it samples K random perturbations
+of its current plan, simulates each with **its own model of the drone** (built from `DroneParams`, so a wrong drone
+means a wrong model), scores each against the path ahead, and moves the plan towards a weighted average:
+
+  u_k = u + ε_k,   w_k = exp(−(S_k − S_min)/λ) / Σ_j exp(−(S_j − S_min)/λ),   u ← u + Σ_k w_k ε_k.
+
+Subtracting S_min changes nothing mathematically and avoids overflow.
+
+### 6.2 Structure
+
+- `drone.mppi_core.mppi_update(U, x0, dynamics, cost, noise_sigma, lam, n_samples, rng, terminal=None, u_min=None,
+  u_max=None) -> (U_new, info)`: generic, knows nothing about drones.
+  - `U` (H, m): the current plan; `x0` (n,): the current state; `noise_sigma` (m,): standard deviation of ε per input;
+    `rng`: a `numpy.random.Generator`.
+  - For k = 0 … H−1, with X (K, n) the K sampled states (all starting at x0) and V (K, m) the sampled inputs
+    `clip(U[k] + ε_k, u_min, u_max)`: the cost adds `cost(X, V, k)` (shape (K,)), then `X = dynamics(X, V)`.
+    After the last step it adds `terminal(X)` if given.
+  - Returns the updated plan `U + Σ_k w_k (V_k − U)` (clipped noise, so the update stays within the limits) and
+    `info = {"costs": (K,), "weights": (K,)}` with the weights summing to 1.
+  - `drone.mppi_core.shift(U) -> U`: drops the first step and repeats the last (for receding horizon).
+- `drone.controllers.mppi.MPPIController(params, mission, horizon=1.0, plan_dt=0.04, n_samples=1024, lam=None, seed=0,
+  target_ess=32)`
+  with `.compute(state, ref) -> (f, M)`:
+  - The planner works in **collective thrust and body rates** u = [f, ωx, ωy, ωz] with the internal model
+    p̈ = (f/m) R e₃ − g e₃, Ṙ = R [ω]×, integrated with step `plan_dt`. It replans every `plan_dt` (25 Hz by default)
+    and holds the plan between replans.
+  - A body-rate loop at 500 Hz turns the planned rate into a moment: M = J·k_ω·(ω_plan − ω) + ω × Jω.
+  - Its cost uses the mission's reference over the 1 s horizon: position
+    and velocity error, effort away from hover, change between steps, and tilt. It is not told where the wall is.
+- `drone.controllers.mppi.internal_rollout(params, x0, U, dt) -> X`: the internal model, exposed for testing.
+  State layout x = [p (3), v (3), R row-major (9)], n = 15, p and v at the centre of mass in world axes, R body → world.
+  `x0` (15,), `U` (H, 4) rows [f, ωx, ωy, ωz] (ω in body axes); returns `X` (H + 1, 15) with `X[0] = x0`.
+  Integration per step: v ← v + ((f/m) R e₃ − g e₃) dt, then p ← p + v dt (semi-implicit Euler, so M2's free-fall
+  error is ½·g·dt·t at the grid points), and R ← R · exp([ω]× dt) (exact for constant ω over the step).
+
+### 6.3 Oracles and tolerances (fixed before results)
+
+| ID | Check | Tolerance | Why |
+|----|-------|-----------|-----|
+| M1 | Internal model at hover: f = mg, ω = 0 for 1 s from rest keeps p and R fixed | 1e-9 m | exact algebra |
+| M2 | Internal model, motors off: z(t) = z0 − ½gt² at the integration grid points | ½·g·dt·t (semi-implicit Euler, 6.2) | known integrator error |
+| M3 | Internal model vs MuJoCo with air off: the same command sequence (thrust and a rate profile, applied in MuJoCo through the rate loop) for 0.5 s from hover | position within 5 cm | different integrators and the rate loop's lag; generous because it is a sanity check |
+| M4 | LQR answer key: on the discrete linear hover model with quadratic cost, MPPI's closed-loop cost from a 0.3 m offset is at least the LQR cost minus 1%, and its excess over LQR shrinks as K grows (K = 64 → 4096, mean of 5 seeds) | excess(4096) < excess(64) | the proposal's convergence oracle |
+| M5 | Seeded: two runs with the same seed give identical logs | exact | determinism |
+| M6 | Hover hold from (0.2, 0.1, 0.8) to (0, 0, 1): error after 5 s | < 5 cm | looser than O8's 2 cm because MPPI's sampling noise does not vanish at steady state |
+| M7 | Course: `success`, zero wall contacts, max error < 0.3 m, final error < 5 cm, max tilt < 45° | as stated | same bar as O10 |
+
+### 6.4 Clarifications and changes (after the first MPPI tests; no tolerance changed)
+
+- **Adaptive temperature** (DEV_LOG F3): `mppi_update(..., target_ess=None)`. If `target_ess` is given, λ is chosen at
+  each update (bisection) so the effective sample size 1/Σw² is about `target_ess`. `MPPIController` uses this by
+  default (`lam=None`, `target_ess=32`); passing a number for `lam` gives the fixed-λ form of 6.1. `info["lam"]`
+  reports the λ used.
+- **Yaw in the cost:** the running cost also penalises heading error against the reference yaw. The geometric and LQR
+  controllers already hold the reference yaw, so this adds no information.
+- Default sampling noise σ = (1.0 N, 0.3, 0.3, 0.15 rad/s); rate-loop gain k_ω = 20 1/s.
+- **Preview (student decision, 2026-12-07):** MPPI sees the reference over its 1 s horizon, while the geometric and
+  LQR controllers use only the reference at the current time (position, velocity, acceleration). This is how each
+  method naturally works; the planned "how far ahead does it need to see" experiment varies the preview for all of them.
+- **Smooth noise and the nominal sample** (DEV_LOG F4): defaults `smooth=0.8` (noise low-passed along the horizon,
+  same per-step σ) and `include_nominal=True` (sample 0 is the current plan). A fixed effective sample size still puts
+  some weight on worse samples even when one is clearly best; that is the price of not collapsing.
+- `MPPIController.reset()` restarts the clock, plan and random stream; `drone.sim.run` calls it, so one instance can fly
+  repeated runs.
+- M3 is checked with gentle commands (rates up to 0.3 rad/s, ramped from zero); the test-writer measured that larger
+  rates widen the gap through the rate loop's lag (about 2.3 cm at 0.5 rad/s).

@@ -53,6 +53,8 @@ def run(controller, mission=None, model=None, p0=None, duration=None, motors_off
         mission = Mission([(start, duration or 1.0)])
     start = np.asarray(p0, float) if p0 is not None else mission.sample(0.0).p
     set_state(model, data, start)
+    if hasattr(controller, "reset"):
+        controller.reset()  # stateful controllers (MPPI) start each flight fresh (stage 2 review R2)
     duration = mission.total_time if duration is None else duration
     n = int(round(duration / model.opt.timestep)) + 1
 

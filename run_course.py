@@ -1,8 +1,8 @@
-"""Fly the classical controllers through the course; print scores and save plots (and videos with --video).
+"""Fly the controllers (geometric, LQR, MPPI) through the course; print scores and save plots (and videos with --video).
 
     python run_course.py                 # both controllers, scores + plots in results/
     python run_course.py --video         # also an mp4 per controller
-    python run_course.py --controller lqr
+    python run_course.py --controller mppi
 """
 import argparse
 import json
@@ -16,12 +16,13 @@ import numpy as np
 
 from drone.controllers.geometric import GeometricController
 from drone.controllers.lqr import LQRController
+from drone.controllers.mppi import MPPIController
 from drone.model import build_model, params_from_model
 from drone.sim import metrics, run
 from drone.trajectory import course_mission
 
 OUT = Path(__file__).resolve().parent / "results"
-COLOURS = {"geometric": "#2E75B6", "lqr": "#C55A11"}
+COLOURS = {"geometric": "#2E75B6", "lqr": "#C55A11", "mppi": "#1B998B"}
 
 
 class VideoRecorder:
@@ -81,18 +82,20 @@ def plot(logs):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--controller", choices=["geometric", "lqr", "both"], default="both")
+    ap.add_argument("--controller", choices=["geometric", "lqr", "mppi", "all"], default="all")
     ap.add_argument("--video", action="store_true", help="also save results/<controller>.mp4")
     args = ap.parse_args()
     OUT.mkdir(exist_ok=True)
     model = build_model("course")
     params = params_from_model(model)
-    controllers = {"geometric": GeometricController(params), "lqr": LQRController(params)}
-    names = list(controllers) if args.controller == "both" else [args.controller]
+    mission = course_mission()
+    controllers = {"geometric": GeometricController(params), "lqr": LQRController(params),
+                   "mppi": MPPIController(params, mission)}
+    names = list(controllers) if args.controller == "all" else [args.controller]
     logs, scores = {}, {}
     for name in names:
         rec = VideoRecorder(model) if args.video else None
-        logs[name] = run(controllers[name], course_mission(), model=model, callback=rec)
+        logs[name] = run(controllers[name], mission, model=model, callback=rec)
         scores[name] = metrics(logs[name])
         if rec:
             save_video(rec.frames, OUT / f"{name}.mp4")
@@ -100,7 +103,11 @@ def main():
     for name, m in scores.items():
         print(f"{name:<10} {str(m['success']):>7} {100*m['rms_error']:7.2f} {100*m['max_error']:7.2f} "
               f"{100*m['final_error']:8.2f} {m['max_tilt_deg']:8.2f} {m['wall_contacts']:5d}")
-    (OUT / "course_metrics.json").write_text(json.dumps(scores, indent=2))
+    # merge with earlier results so a single-controller run does not erase the others (stage 2 review N3)
+    path = OUT / "course_metrics.json"
+    merged = json.loads(path.read_text()) if path.exists() else {}
+    merged.update(scores)
+    path.write_text(json.dumps(merged, indent=2))
     plot(logs)
     print(f"saved plots{' and videos' if args.video else ''} in {OUT}")
 
