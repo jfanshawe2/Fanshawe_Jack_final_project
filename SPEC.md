@@ -585,3 +585,73 @@ Clarifications for 9.10 (from the test-writer; no tolerance changed):
   change.
 - W18 uses the 2 ms second difference of the logged offset as the reference acceleration, with 1e-12 m round-off on
   the clamp bound.
+
+## 10. Stage 6: a faster, harder course (DRAFT, awaiting student approval)
+
+The stage 1 course has one wall, flown at about 1.4 m/s, so a 1–2 m view is enough and weather never decides the
+outcome (stage 5). Stage 6 adds a course where speed, preview and weather should matter. It reuses stage 5's
+sensor, filter and planner unchanged (SPEC 9.10). Nothing is coded until the student approves this section.
+
+### 10.1 Course B: three hidden openings at speed (`drone.trajectory.course_b_mission(V)`, scene `course_b`)
+
+- **Walls:** three walls, each like the stage 1 wall (0.12 m thick, 2.8 m wide, 2.4 m tall, 0.8 m square opening), at
+  x = 4, 8 and 12 m. Geoms are named `wall{i}_bottom`, `wall{i}_top`, `wall{i}_left`, `wall{i}_right` for i = 1, 2, 3.
+- **Hidden openings:** each run draws all three opening centres independently from its seed, with the same ranges as
+  9.1 (y ±0.5 m, z = 1.2 ± 0.2 m). Consecutive openings can therefore be up to 1 m apart sideways, only 4 m apart along
+  x.
+- **Base reference:**
+  1. Take off and hold at (0, 0, 1.2), as stage 1's first phases, shortened: 1 s hold at 0.3 m, 2 s climb, 1 s hold.
+  2. Fly along x from 0 to 15 m at cruise speed V. The speed ramps up over the first 2 s and down over the last 2 s
+     with smooth (minimum-jerk) velocity ramps. Between the ramps the speed is exactly V, and every wall lies inside
+     the cruise section.
+  3. Hold 2 s at (15, 0, 1.2).
+- **Cruise speeds:** V ∈ {1.5, 2.5, 3.5, 4.5} m/s. The top end matches Loquercio et al.'s 3–5 m/s narrow-gap
+  flights. At 4.5 m/s the walls are 0.9 s apart.
+- **Scene:** an `assets/scene_course_b.xml` with the three walls and a side camera for video.
+
+### 10.2 Perception and planning across several walls (`place_openings`, sensor and planner generalised)
+
+- `place_openings(model, openings)` moves each wall's boxes as in 9.1 and refits the world BVH once.
+- **Sensor:** the sensor tracks each opening separately (one information filter per wall). A frame is taken of
+  every opening in range (0 < dx ≤ D), with the same noise, dropout and latency per frame as 9.2. Dropout is drawn
+  per opening per frame.
+- **Planner:** the planner aims only at the **next** wall ahead of the nominal reference. When the nominal x passes a
+  wall's x + 0.35 m, it switches to the next wall. On a switch it re-plans immediately to that wall's estimate, if
+  one exists, otherwise to the nominal centre (0, 1.2). The commit rule restarts for the new wall. All other 9.10
+  rules are unchanged (a_max = 5 m/s², 1 cm / 0.1 s thresholds, 0.3 s commit, clamp).
+- The miss metrics are reported per wall: `miss_y_i`, `miss_z_i`.
+
+### 10.3 Controllers: unchanged, with one decision for the student
+
+The geometric, LQR and MPPI controllers keep their stage 1–2 gains, with no retuning for speed. MPPI's 1 s horizon
+covers 1.5–4.5 m at these speeds. **The PPO policies were trained only on missions up to 2.5 m/s**, so V = 3.5 and
+4.5 are outside their training. Option A: no retraining, with the gap disclosed. Option B: retrain all three PPO
+policies on random missions up to 5 m/s, with the same reward (v2), iteration rule and settings, which takes about
+3 hours. *(Student decision.)*
+
+### 10.4 Experiments (20 seeded runs per level, all six controllers, nominal drone)
+
+- **E3, speed:** clear weather, V ∈ {1.5, 2.5, 3.5, 4.5} m/s.
+- **E4, weather at speed:** the six weather levels of 9.3 at V = 3.5 m/s, fixed now, before any results.
+- **E5, preview at speed:** a perfect sensor, D ∈ {1, 2, 3, 4, 6, 8} m, at V = 3.5 m/s.
+- **Success:** the existing rule over the whole run (no wall or ground contact after take-off, error < 1 m against the
+  given reference, tilt < 90°). The plots also show **how many walls were passed** (0–3), so partial progress is
+  visible.
+- **Outputs:** results go in `results/course_b_{speed,weather,preview}.json`, with plots, a summary
+  `results/course_b.md`, and a `RESULTS.md` section. `run_course_b.py` has the same command-line options as
+  `run_preview.py`.
+- **"Needed preview" in E5** uses the stage 5 rule (≥ 50% at every longer distance), fixed now, before results. The
+  "every run succeeds from" distance and the full success counts are reported alongside it.
+
+### 10.5 Oracles and tolerances (to be fixed on approval, before any code)
+
+| ID | Check | Tolerance | Why |
+|----|-------|-----------|-----|
+| C1 | `place_openings` on course B: every wall's faces at y_i ± 0.4 and z_i ± 0.4, x positions 4, 8, 12, BVH refit (a drone pose overlapping each moved box is in contact) | 1e-12 m / exact | exact geometry; F11 |
+| C2 | Base reference: speed equals V at every sample between the ramps; total x distance 15 m; speed and acceleration continuous; peak ramp acceleration as designed | 1e-9 | exact construction |
+| C3 | Blind (perfect(0)) with all openings at (0, 1.2): the reference equals `course_b_mission(V)` at every step | exact | nothing seen, nothing changes |
+| C4 | Sensor and planner across walls: with a perfect sensor and D = 6, the first target is wall 1's centre; after the nominal x passes 4.35 m the target is wall 2's centre; a frame of wall 3 taken while wall 2 is targeted does not change the plan | 1e-12 / exact | definition (10.2) |
+| C5 | Feasibility at low speed: perfect(16), V = 1.5, geometric and LQR succeed on 20/20 seeds | 20/20 | the task must be easy when slow and fully seen, or the course measures the planner, not the controllers |
+| C6 | Same seed gives an identical run; different seeds give different openings | exact / not equal | seeded |
+| C7 | Stability: E4, geometric, every level, 20 seeds: the reference offset stays within the clamp, and the second-difference acceleration offset stays within 3·a_max | as stated | as W18 |
+| C8 | Sanity: for each controller, E3 success at V = 1.5 ≥ success at V = 4.5 | ≥ | faster must not be easier on average; a violation is investigated, not hidden |
