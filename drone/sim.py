@@ -1,10 +1,12 @@
 """Run a controller through a mission in MuJoCo, log it, and score it (SPEC section 2)."""
+import copy
 from dataclasses import dataclass, field
 
 import mujoco
 import numpy as np
 
 from .controllers.lqr import rpy_from_R
+from .faults import FaultRuntime, Faults, apply_static, capture_nominal
 from .mixer import thrusts_from_wrench
 from .model import BODY, build_model, params_from_model
 from .state import get_state, set_state
@@ -39,15 +41,22 @@ def _contact_counts(model, data, drone_geoms, wall_geoms, floor_geoms):
 
 
 def run(controller, mission=None, model=None, p0=None, duration=None, motors_off=False, scene="course",
-        callback=None):
+        callback=None, faults=None, seed=0):
     """Fly `controller` along `mission` (or hold p0 if mission is None) and return a Log.
 
     With motors_off every rotor is commanded 0 N (used for the free-fall oracle). `callback(model, data)`,
-    if given, is called after every step (used to render video frames).
+    if given, is called after every step (used to render video frames). `faults` (drone.faults.Faults) change the
+    true drone only: the mixer keeps the nominal params, like the controller (SPEC 8.1). `seed` seeds the gusts.
     """
     model = build_model(scene) if model is None else model
-    params = params_from_model(model)
+    params = params_from_model(model)  # nominal: what the controller and its mixer believe
+    faults = Faults() if faults is None else faults
+    if faults.any():
+        model = copy.deepcopy(model)  # never change the caller's model
     data = mujoco.MjData(model)
+    if faults.any():
+        apply_static(model, data, faults, capture_nominal(model))
+    rt = FaultRuntime(model, faults, seed)
     if mission is None:
         start = np.asarray(p0 if p0 is not None else (0, 0, 1.0), float)
         mission = Mission([(start, duration or 1.0)])
@@ -70,18 +79,20 @@ def run(controller, mission=None, model=None, p0=None, duration=None, motors_off
         mujoco.mj_step1(model, data)
         t = data.time
         s = get_state(model, data)
+        seen = rt.observe(s)  # sensor delay: the controller sees an older state; the log keeps the true one
         ref = mission.sample(t)
         if motors_off:
             T = np.zeros(4)
         else:
-            f, M = controller.compute(s, ref)
+            f, M = controller.compute(seen, ref)
             T = thrusts_from_wrench(params, f, M)
         wall, ground = _contact_counts(model, data, drone_geoms, wall_geoms, floor_geoms)
         rec["t"].append(t); rec["p"].append(s.p); rec["v"].append(s.v); rec["rpy"].append(rpy_from_R(s.R))
         rec["p_ref"].append(ref.p); rec["T"].append(T)
         rec["tilt"].append(np.degrees(np.arccos(np.clip(s.R[2, 2], -1, 1))))
         rec["wall"].append(wall); rec["ground"].append(ground); rec["phase"].append(mission.phase(t))
-        data.ctrl[:] = T
+        data.ctrl[:] = rt.motors(T)  # motor lag acts between the command and the rotor
+        rt.wind(model)
         mujoco.mj_step2(model, data)
         if callback is not None:
             callback(model, data)

@@ -4,7 +4,8 @@ MECE 4990 final project: which drone controller still flies when the drone isn't
 Proposal and slides are in `docs/`. The specification, with every oracle and tolerance, is `SPEC.md`.
 
 **Done:** MuJoCo simulation of a Skydio X2 quadrotor, the test course, the two classical controllers (geometric and
-LQR), MPPI and PPO (one-drone version). **Next:** the general AI models and the faults.
+LQR), MPPI, PPO in three versions (one drone, many drones, memory), and the fault sweeps with breaking points.
+**Next:** the general AI models, and the second simulator.
 
 ## Setup
 
@@ -21,6 +22,7 @@ uv pip install -r requirements.txt
 python run_course.py            # all controllers through the course: scores + plots in results/
 python run_course.py --video    # also results/<controller>.mp4
 python train_ppo.py             # train the PPO policy (~15 min, 8 parallel environments)
+python run_faults.py            # make the drone wrong: every fault x controller -> results/fault_*.png, breaking_points.md
 pytest -q                       # the oracle tests
 ```
 
@@ -44,7 +46,10 @@ drone/mppi_core.py              generic MPPI update (knows nothing about drones)
 drone/rl_env.py                 Gymnasium environment for training PPO (random missions, never the course)
 drone/controllers/ppo.py        PPO: trained policy flying thrust and body rates through the same rate loop
 train_ppo.py                    train PPO (Stable-Baselines3) and plot its learning curve
-models/                         trained policies
+models/                         trained policies (one drone, many drones, memory)
+drone/faults.py                 the five faults (payload, motor loss, motor lag, sensor delay, wind)
+drone/sweep.py                  seeded fault sweeps and breaking points
+run_faults.py                   run every controller through every fault level and plot
 drone/sim.py       run a controller through a mission, log and score it
 run_course.py      fly the course, print scores, save plots and videos
 tests/             oracle tests, written from SPEC.md by a separate agent

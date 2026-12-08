@@ -231,3 +231,87 @@ P6–P8 need `models/ppo_one_drone.zip`; if it is missing they fail with a clear
   its peak speed at or below 2.5 m/s (stage 3 review nit 4).
 - **For the faults stage:** PPO is trained only on the nominal drone. Training on a faulty drone would let it see the
   fault, which the other controllers never get (stage 3 review risk 2).
+
+## 8. Stage 4: making the drone wrong (faults), PPO's other two versions, breaking points
+
+Written before any fault results; the tolerances in 8.5 are fixed now.
+
+### 8.1 Principle
+
+A fault changes the **true** simulated drone only. Every controller keeps the nominal `DroneParams` (and the mixer
+uses the nominal params too, because the mixer is part of what the controller believes). The one-drone PPO policy was
+trained on the nominal drone only.
+
+### 8.2 Faults (`drone.faults.Faults`, all default 0 = nominal)
+
+| Field | Meaning | How it is applied |
+|---|---|---|
+| `payload` | extra mass as a fraction of the nominal mass | the drone body's mass and inertia are scaled by (1 + payload) (uniform density), then `mj_setConst` |
+| `motor_loss` | fraction of thrust lost by motor 1 (rotor at x = −0.14, y = −0.18) | that actuator's gear (thrust and its yaw torque) is scaled by (1 − motor_loss) |
+| `motor_lag` | first-order lag time constant τ [s] on every motor | applied thrust T ← T + (T_cmd − T)·(1 − e^(−dt/τ)) each simulation step, the exact discretisation (instant when τ = 0); the applied thrust starts at the first command |
+| `sensor_delay` | delay d [s] on what the controller sees | the controller gets the true state from d earlier (rounded to whole steps; the initial state is repeated until the buffer fills) |
+| `wind` | mean crosswind speed [m/s] along +y (towards the wall's side) | MuJoCo `opt.wind` with the model's air, plus gusts: an Ornstein–Uhlenbeck process per axis with standard deviation 0.3·wind and time constant 1 s, seeded |
+
+`drone.faults.FaultRuntime(model, faults, seed)` holds the lag state, the delay buffer and the gust process.
+`drone.sim.run(controller, mission, ..., faults=None, seed=0)` applies them: it builds the nominal model, takes the
+nominal params for the mixer, applies the static faults to the model, and uses `FaultRuntime` every step. Logs record
+the true state.
+
+### 8.3 Sweeps (`run_faults.py`)
+
+- Levels (7 each, the first is nominal):
+  - payload 0, 0.1, 0.2, 0.3, 0.5, 0.75, 1.0;
+  - motor_loss 0, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6;
+  - motor_lag 0, 0.02, 0.04, 0.06, 0.08, 0.12, 0.16 s;
+  - sensor_delay 0, 0.01, 0.02, 0.04, 0.06, 0.08, 0.12 s;
+  - wind 0, 1, 2, 3, 4, 6, 8 m/s.
+- **10 runs per level per controller**, run i with seed i. The seed sets a random start offset (uniform ±5 cm per
+  axis), the gust process, and MPPI's sampling.
+- **Controllers:** geometric, LQR, MPPI, PPO (one drone), PPO (many drones), PPO (memory).
+- **Score per run:** `metrics` as before. `success` = no wall contact, no ground contact after take-off, max tracking
+  error < 1 m, tilt < 90°.
+- **Breaking point:** the first level where the success rate is below 50% (`None` if it never drops).
+- **Interface:**
+  - `drone.sweep.run_sweep(make_controller, fault, levels, n_runs, processes=1) -> list[dict]`.
+    `make_controller(params, mission, seed)` builds a controller from the **nominal** params. `fault` is a `Faults`
+    field name. Each result dict has `level`, `seed` and the `metrics` keys.
+  - `drone.sweep.breaking_point(success_rates) -> int | None`.
+- **Output:** `results/faults.json` (every run's metrics) and one plot per fault: success rate against level with a
+  Wilson 95% interval, plus mean max error ± standard deviation, one line per controller.
+
+### 8.4 PPO's other two versions
+
+- **Many drones (domain randomisation):** `DroneTrackEnv(randomize=True)` samples faults at each reset. Each fault is
+  on with probability 0.5, uniform in about half the tested range: payload [0, 0.5], motor_loss [0, 0.3], motor_lag
+  [0, 0.06] s, sensor_delay [0, 0.04] s, wind [0, 3] m/s, random sign of wind direction along ±y. Model
+  `models/ppo_many_drones.zip`.
+- **Memory:** as above, plus `history=25`: the observation is the last 25 single-step observations (0.5 s at 50 Hz),
+  oldest first, 625 values, zero-padded at the start. Model `models/ppo_memory.zip`.
+- Same PPO settings as the one-drone version, except network 256×256 and 6M steps. `PPOController(params, model,
+  history=1)` stacks observations the same way.
+
+### 8.5 Oracles and tolerances (fixed before fault results)
+
+| ID | Check | Tolerance | Why |
+|----|-------|-----------|-----|
+| X1 | `Faults()` (all zero) gives a log identical to a run with no faults | exact | faults off means nothing changes |
+| X2 | Payload: geometric controller holding (0, 0, 1) settles at z_err = −payload·m·g/k_x (k_x its position gain); checked at payload 0.2, error after 8 s | within 5% of the predicted offset | the analytic steady state of a proportional loop (nominal mass in the feedforward) |
+| X3 | Motor loss: with constant commands, motor 1's applied force (`data.actuator_force`) is (1 − motor_loss) × the command; the others are unchanged | 1e-9 relative | exact gear scaling |
+| X4 | Motor lag: a step in the commanded thrust gives applied thrust following 1 − e^(−n·dt/τ) at step n after the step | 1e-9 relative | exact discrete first-order filter (changed from the forward-Euler form before any results, DEV_LOG F5) |
+| X5 | Sensor delay: the state passed to the controller at step n equals the true state at step n − d/dt | exact | definition |
+| X6 | Wind: with the drone held fixed at hover (no gusts), the horizontal drag at 4 m/s is 3–5× that at 2 m/s | ratio in [3, 5] | quadratic drag gives 4; MuJoCo's fluid model also has a small linear term |
+| X7 | Gusts: same seed gives identical wind; different seeds give different wind | exact / not equal | seeded |
+| X8 | Sweep reproducibility: a 2-run, 2-level mini-sweep run twice gives identical results | exact | seeded everywhere |
+| X9 | PPO many-drones and memory policies fly the nominal course: `success`, no wall contact, max error < 0.3 m | as stated | same bar as P8, so the robust versions are not worse at the basics |
+| X10 | Breaking point helper: success rates [1, 1, 0.6, 0.4, 0.8] give index 3; [1, 1, 1] gives None | exact | definition (first level below 50%) |
+
+### 8.6 Clarifications (from the fault test-writer; no tolerance changed)
+
+- X3: MuJoCo's `data.actuator_force` is gain × ctrl and does not include the gear, so the applied thrust is
+  `actuator_force × gear_z` (and the yaw torque `actuator_force × gear[5]`). Gear scaling changes the applied force,
+  not `actuator_force`.
+- X4: the lag filter updates before the thrust is applied, so the first step with the new command already moves
+  (n = 1 is that step).
+- X6 checks MuJoCo's air model directly (gusts cannot be switched off through `sim.run`).
+- `sim.run`'s `seed` only seeds the gusts; the ±5 cm start offset is added by `run_sweep`, which always flies
+  `course_mission()` on the course scene.

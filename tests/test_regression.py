@@ -108,3 +108,72 @@ def test_stage3_ppo_tracks_random_missions():
             done = term or trunc
         rms.append(np.sqrt(np.mean(np.square(errs))))
     assert np.mean(rms) < 0.15, rms
+
+
+def test_stage4_env_reset_restores_nominal_after_faulty_episode():
+    """Stage 4 review nit 9: after a faulty episode, a reset with no faults gives the nominal drone exactly."""
+    import numpy as np
+
+    from drone.faults import Faults
+    from drone.model import BODY
+    from drone.rl_env import DroneTrackEnv
+
+    env = DroneTrackEnv()
+    env.reset(seed=0)
+    bid = env.model.body(BODY).id
+    nominal = (env.model.body_mass[bid].copy(), env.model.body_inertia[bid].copy(), env.model.actuator_gear.copy(),
+               env.model.body_subtreemass[bid].copy())
+    env.reset(seed=1, options={"faults": Faults(payload=0.7, motor_loss=0.5, wind=3.0)})
+    for _ in range(20):
+        env.step(np.zeros(4))
+    assert env.model.body_mass[bid] != nominal[0]
+    env.reset(seed=2, options={"faults": Faults()})
+    assert env.model.body_mass[bid] == nominal[0]
+    assert np.array_equal(env.model.body_inertia[bid], nominal[1])
+    assert np.array_equal(env.model.actuator_gear, nominal[2])
+    assert env.model.body_subtreemass[bid] == nominal[3]
+    assert np.array_equal(env.model.opt.wind, np.zeros(3))
+
+
+def test_stage4_mean_wind_direction_and_speed():
+    """Stage 4 review nit 9: X7 did not check the mean wind. Over 200 s of the gust process the mean of opt.wind is
+    along +y at the requested speed and the gust std is 0.3 * 3 = 0.9 m/s per axis.
+
+    STAT: the standard error of an OU mean is sigma * sqrt(2 tau / T) = 0.9 * sqrt(2 / 200) = 0.09 m/s, so the 0.5 m/s
+    bar is about 5.5 standard errors. (The first version averaged only 10 s, SE 0.40 m/s, and failed by chance at
+    3.75 m/s; 40 seeds gave mean 3.075, sd 0.375. DEV_LOG F8.) A short sim run checks the wind reaches the model.
+    """
+    import numpy as np
+
+    from drone.controllers.geometric import GeometricController
+    from drone.faults import FaultRuntime, Faults
+    from drone.model import build_model, params_from_model
+    from drone.sim import run
+    from drone.trajectory import Mission
+
+    m = build_model("empty")
+    rt = FaultRuntime(m, Faults(wind=3.0), seed=4)
+    winds = []
+    for _ in range(int(200.0 / m.opt.timestep)):
+        rt.wind(m)
+        winds.append(m.opt.wind.copy())
+    winds = np.array(winds)
+    mean, std = winds.mean(axis=0), winds.std(axis=0)
+    assert abs(mean[1] - 3.0) < 0.5 and abs(mean[0]) < 0.5 and abs(mean[2]) < 0.5, mean
+    assert np.all(np.abs(std - 0.9) < 0.2), std
+
+    m2 = build_model("empty")
+    seen = []
+    run(GeometricController(params_from_model(m2)), Mission([((0, 0, 1.0), 0.0), ((0, 0, 1.0), 2.0)]), model=m2,
+        faults=Faults(wind=3.0), seed=4, callback=lambda mm, dd: seen.append(mm.opt.wind.copy()))
+    assert np.mean(seen, axis=0)[1] > 1.0, np.mean(seen, axis=0)
+
+
+def test_stage4_sweep_reproducible_with_wind_and_mppi():
+    """Stage 4 review nit 9: X8 only used payload; gust and MPPI seeding must also reproduce exactly."""
+    from drone.sweep import run_sweep
+    from run_faults import make_mppi
+
+    a = run_sweep(make_mppi, "wind", [2.0], 1)
+    b = run_sweep(make_mppi, "wind", [2.0], 1)
+    assert a == b

@@ -3,10 +3,13 @@
 The observation and action mappings here are shared with drone.controllers.ppo.PPOController, so the controller
 flies exactly the interface the policy was trained on.
 """
+from collections import deque
+
 import gymnasium as gym
 import mujoco
 import numpy as np
 
+from .faults import FaultRuntime, Faults, apply_static, capture_nominal
 from .mixer import thrusts_from_wrench
 from .model import BODY, build_model, params_from_model
 from .state import get_state, set_state
@@ -18,6 +21,25 @@ RATE_SCALE = np.array([3.0, 3.0, 1.5])   # rad/s at |action| = 1
 THRUST_SCALE = 0.6        # f = m g (1 + 0.6 a0)
 W_PATH, W_VEL, W_SMOOTH, W_SPEED, ALIVE, CRASH = 1.0, 0.1, 0.05, 0.1, 1.0, 50.0
 OBS_DIM = 25
+# "many drones" training ranges: about half the tested sweep range (SPEC 8.4)
+DR_RANGES = {"payload": 0.5, "motor_loss": 0.3, "motor_lag": 0.06, "sensor_delay": 0.04, "wind": 3.0}
+
+
+class ObsHistory:
+    """Stack the last `n` single-step observations, oldest first, zero-padded at the start (SPEC 8.4)."""
+
+    def __init__(self, n):
+        self.n = n
+        self.reset()
+
+    def reset(self):
+        self.buf = deque([np.zeros(OBS_DIM, np.float32)] * self.n, maxlen=self.n)
+
+    def __call__(self, obs):
+        if self.n == 1:
+            return obs
+        self.buf.append(obs)
+        return np.concatenate(list(self.buf)).astype(np.float32)
 
 
 def action_to_command(params, a):
@@ -61,14 +83,16 @@ class DroneTrackEnv(gym.Env):
 
     metadata = {"render_modes": []}
 
-    def __init__(self, scene="empty", episode_s=8.0):
+    def __init__(self, scene="empty", episode_s=8.0, randomize=False, history=1):
         super().__init__()
         self.model = build_model(scene)
-        self.params = params_from_model(self.model)
+        self.params = params_from_model(self.model)  # nominal: the policy's actions are mapped with these
         self.data = mujoco.MjData(self.model)
+        self.nominal = capture_nominal(self.model)
+        self.randomize, self.history = randomize, ObsHistory(history)
         self.episode_s = episode_s
         self.n_sub = int(round(POLICY_DT / self.model.opt.timestep))
-        self.observation_space = gym.spaces.Box(-np.inf, np.inf, (OBS_DIM,), np.float32)
+        self.observation_space = gym.spaces.Box(-np.inf, np.inf, (OBS_DIM * history,), np.float32)
         self.action_space = gym.spaces.Box(-1.0, 1.0, (4,), np.float32)
         bid = self.model.body(BODY).id
         self._drone_geoms = set(np.flatnonzero(self.model.geom_bodyid == bid).tolist())
@@ -88,10 +112,22 @@ class DroneTrackEnv(gym.Env):
         return Mission(segments)
 
     # -- gym API --------------------------------------------------------------------------------------------------
+    def _sample_faults(self):
+        rng = self.np_random
+        on = {k: (rng.uniform(0, hi) if rng.random() < 0.5 else 0.0) for k, hi in DR_RANGES.items()}
+        return Faults(**on, wind_dir=float(rng.choice([-1.0, 1.0])))
+
     def reset(self, seed=None, options=None):
         super().reset(seed=seed)
         options = options or {}
+        if "faults" in options:
+            self.faults = options["faults"]
+        else:
+            self.faults = self._sample_faults() if self.randomize else Faults()
         mujoco.mj_resetData(self.model, self.data)
+        apply_static(self.model, self.data, self.faults, self.nominal)
+        mujoco.mj_resetData(self.model, self.data)
+        self.rt = FaultRuntime(self.model, self.faults, int(self.np_random.integers(2**31)))
         if "mission" in options:
             self.mission = options["mission"]
             perturb = options.get("perturb", False)
@@ -108,8 +144,10 @@ class DroneTrackEnv(gym.Env):
             set_state(self.model, self.data, p0)
         self.t0 = self.data.time
         self.prev_action = np.zeros(4)
-        state = get_state(self.model, self.data)
-        return build_obs(state, ref0, self.prev_action), {}
+        self.history.reset()
+        # what the policy sees (possibly delayed); reused by the first sub-step so each step observes once
+        self.seen = self.rt.observe(get_state(self.model, self.data))
+        return self.history(build_obs(self.seen, ref0, self.prev_action)), {}
 
     def _ground_contact(self):
         for c in self.data.contact[:self.data.ncon]:
@@ -122,14 +160,17 @@ class DroneTrackEnv(gym.Env):
         a = np.clip(np.asarray(action, float), -1.0, 1.0)
         f, w_cmd = action_to_command(self.params, a)
         m, d = self.model, self.data
-        for _ in range(self.n_sub):
+        for j in range(self.n_sub):
             mujoco.mj_step1(m, d)  # fresh kinematics before reading the state (stage 1 review B1)
-            s = get_state(m, d)
-            d.ctrl[:] = thrusts_from_wrench(self.params, f, rate_loop_moment(self.params, w_cmd, s.w))
+            seen = self.seen if j == 0 else self.rt.observe(get_state(m, d))
+            T = thrusts_from_wrench(self.params, f, rate_loop_moment(self.params, w_cmd, seen.w))
+            d.ctrl[:] = self.rt.motors(T)
+            self.rt.wind(m)
             mujoco.mj_step2(m, d)
         mujoco.mj_forward(m, d)
         t = d.time - self.t0
-        s = get_state(m, d)
+        s = get_state(m, d)  # the true state, for the reward and the crash check
+        self.seen = self.rt.observe(s)
         ref = self.mission.sample(t)
         e_p, e_v = s.p - ref.p, s.v - ref.v
         reward = (ALIVE - W_PATH * np.linalg.norm(e_p) - W_VEL * np.linalg.norm(e_v)
@@ -139,4 +180,5 @@ class DroneTrackEnv(gym.Env):
             reward -= CRASH
         self.prev_action = a
         truncated = (not crashed) and t >= self.episode_s - 1e-9
-        return build_obs(s, ref, a), float(reward), bool(crashed), bool(truncated), {"t": t, "crashed": crashed}
+        obs = self.history(build_obs(self.seen, ref, a))
+        return obs, float(reward), bool(crashed), bool(truncated), {"t": t, "crashed": crashed}

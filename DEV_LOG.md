@@ -225,6 +225,142 @@ did not see `drone/rl_env.py`, `drone/controllers/ppo.py` or `train_ppo.py`.
 | MPPI | 6.45 cm | 2.41 cm | 2.94 cm | 7.7° | 0 |
 | PPO | 3.94 cm | 2.86 cm (mostly a fixed offset) | 2.66 cm | 4.8° | 0 |
 
+## Stage 4: faults, robust PPO versions, breaking points (2026-12-07)
+
+Spec written first (SPEC section 8); fault tests written from it by a separate agent.
+
+- **First fault-test run:** 13 passed, 5 failed (X8, X10: `drone.sweep` not written yet; X9: models still training).
+- **After the sweep module:** 16 passed, 2 failed (X9, models training).
+- **X2** (payload against the analytic proportional-loop offset): measured −0.313920 m, predicted −0.313920 m.
+
+### F5. Motor-lag filter blew up for very short time constants
+
+- **Symptom:** a "many drones" smoke test gave `RuntimeWarning: overflow encountered in multiply` in
+  `FaultRuntime.motors`, then MuJoCo reported "Nan, Inf or huge value in CTRL at ACTUATOR 0" at t = 0.714 s.
+- **Hypotheses:** (1) the gust process diverging; (2) the forward-Euler lag update T += (T_cmd − T)·dt/τ being
+  unstable for τ < dt/2.
+- **Root cause:** (2). Training samples τ uniformly from [0, 0.06] s, so τ well below dt/2 = 1 ms occurs, which gives
+  dt/τ > 2 and an oscillating, growing filter.
+- **Fix:** the exact discretisation T += (T_cmd − T)·(1 − e^(−dt/τ)), stable for any τ. SPEC 8.2 and X4 were updated
+  before any fault results (tolerance unchanged), and the test-writer was told.
+- **Prevention:** X4 checks τ = 0.0005 s (below dt/2) as well as 0.04 s; 60 random-fault episodes ran with no
+  non-finite values.
+
+### F6. OneDrive timed out a training run
+
+- **Symptom:** the memory training crashed after about 10k steps: `TimeoutError: [Errno 60] Operation timed out` in
+  Stable-Baselines3's monitor `file_handler.flush()`.
+- **Root cause:** the monitor CSV is written every episode inside the OneDrive folder, and OneDrive sometimes blocks
+  the write (the same family as the truncated mp4 in stage 1).
+- **Fix:** training logs go to `~/.cache/fanshawe_final/` (outside OneDrive); only the finished model and the plot are
+  written into the repo. Both trainings were restarted.
+
+### F7. The memory policy fails the nominal course (X9)
+
+- **Symptom:** `test_X9_robust_ppo_flies_course[memory]`: success False, max error 0.633 m, 173 wall-contact steps
+  in "through" (at x = 3.62 it was at z = 1.41 against a reference of 1.20). On random missions: 10/10 nominal but
+  RMS 15.1 cm (one-drone PPO: 4–11 cm); 7/10 with random faults, RMS 24.1 cm.
+- **Hypotheses:** (1) a mismatch between how the training env and `PPOController` stack the history; (2) unstable or
+  insufficient training with a 625-value input.
+- **Evidence:**
+  - (1) ruled out: the course flown through the env and through `sim.run(PPOController)` gave bit-identical positions
+    over 850 policy steps.
+  - (2) supported: the learning curve peaked at about 360 near 3M steps, then degraded after 4M (to about 320),
+    with many crashing episodes. The many-drones policy (same faults, no history) trained fine and passes X9.
+- **Change (before any fault results):** retrain the memory policy with learning rate 1e-4 (was 3e-4), batch 4096
+  (was 2048), 5 epochs (was 10), 8M steps. History length and task unchanged, so SPEC 8.4 holds; the settings are
+  recorded here.
+
+- **F7 result:** the retrained memory policy (lr 1e-4, batch 4096, 5 epochs, 8M steps) reached a return of about 360
+  and passes X9 (nominal course). The first try's curve is kept as `results/ppo_memory_first_try_learning_curve.png`.
+
+### Fault sweep, all six controllers
+
+5 faults × 7 levels × 10 seeded runs per controller (`python run_faults.py`). Breaking point = first level with
+success < 50%.
+
+Higher is better (more fault tolerated before failing).
+
+| Fault | Geometric | LQR | MPPI | PPO (one drone) | PPO (many drones) | PPO (memory) |
+|---|---|---|---|---|---|---|
+| Payload | 0.2 | 0.2 | 0.2 | 0.75 | 0.75 | 0.75 |
+| Motor loss | 0.5 | 0.5 | 0.3 | never (> 0.6) | 0.2 | 0.5 |
+| Motor lag | 0.08 s | 0.08 s | 0.16 s | 0.06 s | 0.16 s | 0.16 s |
+| Sensor delay | 0.06 s | 0.04 s | 0.12 s | 0.06 s | 0.06 s | 0.08 s |
+| Wind | 6 m/s | 6 m/s | 4 m/s | 3 m/s | 6 m/s | 6 m/s |
+
+The memory version is best or joint-best on payload, lag and wind, second on motor loss and delay, and never the
+worst: the most robust overall.
+
+**Checked before trusting** (the motor-loss row looked backwards: PPO trained on one drone never breaks, while the
+version trained with up to 30% motor loss breaks at 20%):
+- Both PPOs face the same fault code (`sim.run` + `Faults`), so the difference is the policies.
+- At 60% loss the geometric controller saturates its motors 29.6% of the time, yaws 126° and drops 80 cm.
+- The one-drone PPO lets the drone yaw about 38°, saturates 0.4% of the time, and holds height within 18.5 cm.
+- ~~The many-drones PPO at 20% loss yaws +48° and loses 26 cm of height, clipping the opening.~~ **Corrected by the
+  stage 4 review:** first contact is at t = 11.654 s, rotor 1 against `wall_right`, at the reference height (z error
+  +0.004 m) with yaw 47°. The cause is about 4.8 cm of lateral drift while yawed. The height deviation came *after*
+  hitting the wall.
+
+The same fault code runs for every controller, so the difference is genuine, but it hinges on about 1 cm of
+clearance. It is fragile, not a robustness difference (see review finding 1 below).
+
+**Notes for the write-up:**
+- **Payload:** geometric, LQR and MPPI have no integral action, so they sag (X2: 31 cm at 20% payload) and hit the
+  opening's lower edge. PPO's action caps thrust at 1.6·m·g, so it cannot hover at 75% payload (needs 1.75·m·g). Its
+  breaking point there is set by the action scaling, not by what it learned.
+- **Lag and delay:** MPPI tolerates the most (plans ahead with smooth plans). Many-drones PPO matches it on lag, the
+  fault it trained on most directly relative to its range.
+- **Wind:** the one-drone PPO is the weakest (3 m/s). Training with wind up to 3 m/s moved the many-drones version's
+  breaking point to 6 m/s. But at 4 m/s it succeeds 5/10 against geometric 10/10 and LQR 8/10, which the
+  breaking-point rule hides (review nit 6).
+
+### Stage 4 review (fresh agent): no code bugs; two fairness problems for the student
+
+- **Verified:**
+  - nominal params everywhere (mixer, PPO action mapping, MPPI model);
+  - the caller's model is never changed;
+  - env resets restore nominal exactly (mass, inertia, gear, subtreemass, wind);
+  - delay buffer, lag filter and gust process are correct;
+  - env and `sim.run` are bit-identical **with** faults (delay, lag, wind, payload, motor loss; gusts off because the
+    two paths seed them differently).
+- **Risk 1, PPO does not hold yaw (open, student decision):** the PPO reward has no heading term. The policies fly
+  the opening yawed about ±40–45°, which cuts lateral clearance from about 9 cm to about 4.4 cm (rotor discs). First
+  wall contacts: PPO at wind 3 m/s hits at y = +0.049 with yaw −41.9°; geometric at wind 6 m/s hits at y = +0.095 with
+  yaw −0.1°. So PPO's wind, motor-loss and motor-lag breaking points partly measure the heading each policy chose.
+  The fix would add a yaw term to the PPO reward and retrain all three policies (SPEC change).
+- **Risk 2, near-replicate runs (open, student decision):** apart from wind and MPPI, the only per-run randomness is a
+  ±5 cm start offset that decays before the wall. Many cells have identical metrics across seeds, and success rates
+  are almost all exactly 0 or 1. The Wilson bands overstate the evidence.
+- **Corrected:** the motor-loss explanation above.
+- **Disclosed:**
+  - PPO's 1.6·m·g thrust cap makes its payload breaking point action-limited; it does not matter for wind.
+  - The memory policy's hyperparameters were re-chosen after it failed X9 on the held-out course (F7), before any
+    fault results.
+  - Training turns each fault on with probability 0.5, so single-fault episodes like the sweep's are uncommon.
+  - The sweep uses +y wind only (training used ±y; the walls and the yawed footprint are symmetric).
+  - Wind takes effect one 2 ms step late (set after `mj_step1`): negligible and identical in both paths.
+- **Tests added (review nit 9):**
+  - env reset restores the nominal drone after a faulty episode;
+  - the mean wind is along +y at the requested speed;
+  - a sweep with wind and MPPI is reproducible.
+- **Fixed:** `run_faults.py --plot-only` now uses the stored run count for the Wilson band.
+
+### F8. My new mean-wind test failed
+
+- **Symptom:** `test_stage4_mean_wind_direction_and_speed` failed: the 10 s mean wind (seed 4) was
+  [0.494, 3.750, −0.189] m/s against 3.0 ± 0.5 along +y (full suite: 1 failed, 80 passed).
+- **Hypotheses:** (1) the gust process or `wind_dir` biases the mean; (2) the tolerance was sized wrongly.
+- **Evidence:** over 40 seeds the 10 s means averaged 3.075 m/s with sd 0.375. A 200 s run (seed 4) gave a mean of
+  [0.223, 3.026, 0.036] and gust std 0.91 per axis (requested 0.9). So there is no bias.
+- **Root cause:** (2), my error. The standard error of a 10 s Ornstein–Uhlenbeck mean is σ·√(2τ/T) = 0.40 m/s, not
+  the ≈0.28 I assumed, so 0.5 m/s was only 1.25 standard errors and seed 4 was a 1.9σ draw.
+- **Fix:** tolerance unchanged (0.5 m/s), averaging window lengthened. The test now averages 200 s of the gust process
+  (SE 0.09 m/s, so the bar is about 5.5 SE) and checks the gust std (0.9 ± 0.2). A short `sim.run` checks the wind
+  reaches the model. Suite: 81 passed.
+- **Prevention:** STAT tolerances on correlated noise use the correlated-sample standard error, written in the test
+  docstring.
+
 ### Notes
 
 - Writing an mp4 straight into the OneDrive folder truncated it to 48 bytes on the second run. `run_course.py` now

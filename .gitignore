@@ -4,4 +4,5 @@ __pycache__/
 .venv/
 .DS_Store
 results/*.mp4
-results/ppo_logs/
+results/ppo_logs*/
+MUJOCO_LOG.TXT
