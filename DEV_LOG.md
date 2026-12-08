@@ -482,3 +482,45 @@ and the stale one-drone learning-curve file.
 
 - Writing an mp4 straight into the OneDrive folder truncated it to 48 bytes on the second run. `run_course.py` now
   encodes to a local temp file and copies it in.
+
+## Stage 5: how far ahead it can see (preview and weather) (2026-12-08)
+
+SPEC section 9 was approved by the student before any code. The tests (`tests/test_preview.py`) were written by a
+separate agent from the SPEC.
+
+### F11. The moved wall was not solid (collisions used the old wall positions)
+
+- **Symptom:** the first smoke test, geometric controller, perfect(0) (blind): 5/5 successes and 0 wall contacts,
+  yet the drone crossed x = 3.6 m with miss_y = −0.443 m. That is outside a 0.4 m half-opening, so it flew through
+  where the moved right-hand wall now is.
+- **Hypotheses:** (1) the wall-contact counter misses renamed or moved geoms; (2) MuJoCo's collision culling still
+  uses the walls' compile-time positions.
+- **Evidence:** the geom names were unchanged, so (1) is unlikely. The world body's BVH (`bvh_aabb`, 9 nodes) still
+  held wall_right at (3.6, −0.9, 1.2) after `place_opening`. MuJoCo builds it at compile time and uses it to choose
+  which geom pairs to test.
+- **Root cause:** (2). `place_opening` updated `geom_pos`, `geom_size`, `geom_rbound` and `geom_aabb`, but not the
+  world body's bounding-volume tree.
+- **Fix:** `place_opening` now refits the world body's tree bottom-up (leaf = moved box; internal node = union of
+  its children). After the fix, blind runs succeed only when the opening happens to be near the centre (1/6 over seeds
+  0–5), with about 10,000 wall-contact steps each.
+- **Prevention:** a regression test flies blind into an offset opening and requires wall contact.
+
+### F12. Weather runs fail identically for every controller: the shared re-planner diverges
+
+- **Symptom:** E2 (weather), first run. All six controllers scored exactly the same: smoke 19/20, night_lit 18/20,
+  every other level 20/20. The failures were the same seeds for everyone (14 in smoke; 2 and 14 at night). Most
+  had zero wall contacts and never reached the wall; one memory-PPO run ended 2.4 m to the side.
+- **Hypotheses:** (1) a controller bug common to all six (unlikely: they share no code beyond the mixer); (2) the
+  shared sensor or re-planner sends every controller the same bad reference.
+- **Evidence (night_lit, seed 14, geometric):**
+  - The first frame measured the opening at relative (6.146, 0.666, −0.144) m against a true (2.974, 0.331, −0.056).
+    A 1 px disparity error at about 5.6 px of disparity doubles the depth, which is the heavy tail of x̂ = f·b/d̂.
+  - Later frames pulled the estimate back (x̂_w 6.77 → 4.14 m over five frames), so the planner re-planned at every
+    frame. Near the wall each re-plan got the 0.15 s minimum and started from the previous plan's large rate and
+    acceleration.
+  - The reference reached |y_ref| = 15.2 m; the drone tilted 180° and hit the ground.
+  - The frame weights also used the *true* relative position (information the sensor does not have), so the outlier
+    frame was not down-weighted.
+- **Root cause:** (2). Chained minimum-duration quintic re-plans that inherit rate and acceleration are unstable,
+  and nothing guards against a wild estimate. E1 (perfect sensor) has a single re-plan per run and is unaffected.
+- **Status:** the fix changes SPEC 9.2/9.4 after results, so it needs student approval. E2 results are not reported.

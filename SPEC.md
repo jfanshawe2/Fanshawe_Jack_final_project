@@ -497,3 +497,75 @@ E1 and E2. The stage 4 fault sweeps are unchanged and keep that caveat.
   `SensorSpec`. Run i uses `sample_opening(i)` and seed i, from the exact course start (no start offset). Returns one
   dict per run: `label`, `seed`, `y_o`, `z_o`, plus the `metrics` keys.
 - `run_preview.py`: CLI `--experiment {preview,weather,both} --controllers … --runs 20 --processes 9 --plot-only`.
+
+### 9.9 Clarifications (from the stage 5 test-writer; no tolerance changed)
+
+- `n_frames` counts every in-range frame captured, dropped ones included; W6's fraction is `n_dropped / n_frames`.
+- With zero latency, a frame captured at step k is in the estimate at step k, and `step` returns True on that step.
+  W5's "first estimate appears" means the first step where `estimate` stops being None.
+- The 1 mm rule compares the new 3D estimate with the estimate used by the latest re-plan (Euclidean distance).
+- t_d = max(time the nominal x reaches x̂_w − 0.35, t + 0.15 s), found to better than 1e-6 s. It uses the estimated
+  x̂_w, not the true wall x. An estimate arriving after t_d still re-plans, with the 0.15 s minimum.
+- After `total_time` the offset is still held: `sample` returns (5, ŷ_w, ẑ_w) at rest.
+- The stage 5 log keeps every stage 1 field; `p_ref[i]` is the reference at `t[i]`.
+- Noise σ_px = σ_d is added to the pixel coordinates u and v. The weights use the linearised per-axis variances:
+  σ_x² = (z²σ_d/(f·b))², and σ_y² = (dy/dx·σ_x)² + (dx·σ_d/f)² (the same form for z).
+- World estimate = true drone position at capture time + measured relative position.
+- `place_opening` keeps every box's half-sizes except the z extents of the top and bottom boxes; rbound = ‖size‖.
+  It also refits the world body's collision tree (DEV_LOG F11).
+- `results/preview.json` and `weather.json` are {controller name: [run_preview_sweep rows]}. Preview labels are the
+  distance as text, e.g. "0.25"; weather labels are the level names.
+- `make_controller(params, mission, seed)` as for `run_sweep`; `mission` is the base `course_mission()`.
+- With perception, `run`'s `seed` sets the sensor noise; the opening is passed explicitly and never redrawn.
+- `StereoSensor.step` is called with consecutive k starting at 0.
+
+### 9.10 Estimator and planner v2 (after DEV_LOG F12; student: "make the best senior robotics fix")
+
+The first E2 run showed that the v1 estimator and re-planner could diverge: a heavy-tailed depth outlier,
+weights taken from the true geometry, and chained 0.15 s re-plans inheriting large rates. v2 replaces 9.2's
+"Estimate" bullet and parts of 9.4. Everything else in 9.1–9.9 stands. E1 and E2 are both re-run with v2; the v1 E1
+numbers are kept in DEV_LOG.
+
+**Estimator** (a static-target information filter, the Kalman filter for a target that does not move):
+
+- **Frame covariance from what the sensor measured.** Back-projection is x = f·b/d, y = u·b/d, z = v·b/d, with
+  Jacobian J = ∂(x, y, z)/∂(u, v, d) evaluated at the *measured* (û, v̂, d̂):
+  - ∂x/∂d = −f·b/d²;
+  - ∂y/∂u = b/d and ∂y/∂d = −u·b/d²;
+  - ∂z/∂v = b/d and ∂z/∂d = −v·b/d².
+
+  Then Σ_m = σ_d²·J·Jᵀ. This includes the depth–lateral correlation that stereo really has.
+- **Range gate:** a frame whose measured depth x̂ exceeds D is discarded. The sensor cannot have seen beyond its
+  range; real stereo pipelines clip depth there.
+- **Fusion:** information form, Λ ← Λ + Σ_m⁻¹ and η ← η + Σ_m⁻¹·m_w, with estimate Λ⁻¹·η and covariance P = Λ⁻¹
+  (m_w is the frame in world coordinates).
+- **Outlier gate:** after the first accepted frame, a frame is rejected if its innovation ν = m_w − estimate gives
+  νᵀ(Σ_m + P)⁻¹ν > 14.16 (χ² with 3 degrees of freedom at 99.73%, the 3σ equivalent).
+- **Recovery from a bad first frame:** after 3 consecutive gate rejections the filter re-initialises from the latest
+  frame.
+- `.n_rejected` counts frames removed by either gate. With σ_d = 0 (perfect sensor) there is no covariance and no
+  gating; the estimate is the latest frame, as in v1.
+
+**Re-planner:**
+
+- **Feasibility:** a re-plan's duration is T = max(t_d − t, 0.15 s, T_a), where T_a = sqrt(5.7735·|Δo| / a_max)
+  with a_max = 5 m/s².
+  - 5.7735 = 10/√3 is the peak acceleration factor of a rest-to-rest minimum-jerk move.
+  - Δo = target − current offset.
+  - 5 m/s² is about a 27° tilt, well inside the drone's thrust (stopping-distance figure in the research note).
+  - `.deadline` is t + T.
+- **Significant change only:** re-plan only if the estimate moved by more than 1 cm since the last re-plan (was 1 mm)
+  and at least 0.1 s have passed since it.
+- **Commit:** after the first re-plan, a new one happens only if at least 0.3 s remain before the current plan's
+  deadline. Otherwise the drone sticks with its plan. The first sighting always re-plans.
+- **Target clamp:** the target offset is clamped to the region where an opening can be: |o_y| ≤ 1.0 m and
+  |o_z| ≤ 0.6 m. That is the wall's extent minus the opening half-size; well beyond the draw range of 9.1.
+
+| ID | Check | Tolerance | Why |
+|----|-------|-----------|-----|
+| W13 | Range gate: with D = 3 m, a frame whose measured x̂ = 6 m is discarded (n_rejected += 1, estimate unchanged) | exact | definition |
+| W14 | Outlier gate and recovery: after 10 frames near the truth (σ_d = 0.3, dx = 2 m), a frame displaced 1 m laterally is rejected; 3 consecutive displaced frames re-initialise the estimate to the latest one | exact | definition |
+| W15 | Covariance: Σ_m from the formula above equals a finite-difference Jacobian of the back-projection, times σ_d² | 1e-6 relative | exact calculus |
+| W16 | Feasibility: a single re-plan from rest whose acceleration bound is binding has max abs(ö) ≤ a_max over its duration (sampled every 1 ms) | ≤ 5 m/s² + 1e-6 | definition of T_a |
+| W17 | Commit and rate limit: an update with < 0.3 s to the deadline, or < 0.1 s after the last re-plan, or a change ≤ 1 cm, returns False; the first update always re-plans | exact | definition |
+| W18 | Stability: every E2 level, 20 seeds, geometric controller: the reference offset stays within the clamp, and the reference acceleration offset stays within 3·a_max | as stated | v1 reached 15 m; with feasibility, commit and clamp it must stay bounded |
