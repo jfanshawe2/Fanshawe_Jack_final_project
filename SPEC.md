@@ -162,3 +162,72 @@ Subtracting S_min changes nothing mathematically and avoids overflow.
   repeated runs.
 - M3 is checked with gentle commands (rates up to 0.3 rad/s, ramped from zero); the test-writer measured that larger
   rates widen the gap through the rate loop's lag (about 2.3 cm at 0.5 rad/s).
+
+## 7. Stage 3: PPO, the reinforcement-learning controller
+
+Written before any training; tolerances in 7.4 are fixed now. This stage trains the **one-drone** version. The
+randomised-drones and memory versions come with the faults stage.
+
+### 7.1 Environment (`drone.rl_env.DroneTrackEnv`, Gymnasium API)
+
+- `DroneTrackEnv(scene="empty", episode_s=8.0)`. `reset(seed=None, options=None)`, `step(action)`.
+- **Training missions** are random, never the course (the course is held out for evaluation, like the other
+  controllers, which were not tuned on it). Each reset: start near (0, 0, 1) (±0.3 m in x and y, ±0.2 m in z), then
+  two or three minimum-jerk moves to random targets in x ∈ [−1, 5], y ∈ [−1, 1], z ∈ [0.6, 1.8] (each move 1.5–4 s,
+  each followed by a 0–1.5 s hold), plus a random initial perturbation (±0.2 m position offset from the reference,
+  ±0.2 m/s velocity, tilt up to 10°, body rate up to 0.3 rad/s).
+- `options={"mission": Mission, "p0": xyz, "perturb": False}` replaces the random mission (used by tests and evaluation).
+  With `perturb=False` the drone starts at rest, level, exactly on the reference.
+- **Control rate:** one policy action every 0.02 s (50 Hz), held for 10 simulation steps of 2 ms. Under it, the same
+  500 Hz body-rate loop as MPPI: M = J·k_ω·(ω_cmd − ω) + ω × Jω, k_ω = 20 1/s.
+- **Observation** (25 values, float32): position error p − p_ref (3), velocity error v − v_ref (3), reference
+  acceleration a_ref (3), R row-major (9), body rate ω (3), previous action (4). The same reference information the
+  geometric and LQR controllers get (no preview; the "how far ahead" experiment adds it later).
+- **Action** a ∈ [−1, 1]⁴: thrust f = m·g·(1 + 0.6·a₀) (then clipped to the motors), body rates
+  ω_cmd = (3·a₁, 3·a₂, 1.5·a₃) rad/s. Action 0 is exactly hover thrust with zero rate.
+- **Reward per policy step**, the four parts from the deck (stay on path, smooth, speed, crash) plus an alive bonus:
+  r = 1.0 − 1.0·‖e_p‖ − 0.1·‖e_v‖ − 0.05·‖a − a_prev‖² + 0.1·v_along − crash, where v_along = v·v̂_ref (speed along the
+  path direction, capped at ‖v_ref‖, zero when the reference is still). The weights may be tuned on early runs and
+  are then frozen before the comparison (deck slide 5).
+- **Termination (crash):** ground contact, tilt > 90°, or ‖e_p‖ > 1 m → crash penalty 50 and `terminated=True`.
+  `truncated=True` at `episode_s`.
+
+### 7.2 Controller (`drone.controllers.ppo.PPOController`)
+
+`PPOController(params, model)` with `model` a trained Stable-Baselines3 PPO model or a path to one. `.compute(state,
+ref)` builds the observation, queries the policy (deterministic) every 0.02 s and holds the action between queries,
+and returns (f, M) through the same rate loop. `.reset()` clears the held action and the previous action (called by
+`drone.sim.run`).
+
+### 7.3 Training (`train_ppo.py`)
+
+Stable-Baselines3 PPO (Schulman et al., 2017), 8 parallel environments, MLP policy, seeded. Saves the model to
+`models/ppo_one_drone.zip` and the learning curve to `results/ppo_learning_curve.png`.
+
+### 7.4 Oracles and tolerances (fixed before training)
+
+| ID | Check | Tolerance | Why |
+|----|-------|-----------|-----|
+| P1 | `gymnasium.utils.env_checker.check_env` passes | no errors | the API is right |
+| P2 | Same seed → same initial observation and the same rewards for the same action sequence | exact | determinism |
+| P3 | Action 0 maps to f = m·g and ω_cmd = 0 | 1e-9 | exact algebra |
+| P4 | Reward on the reference: start with `perturb=False` on a still reference, apply action 0 for one policy step | r = 1.0 within 1e-4 | errors and action change are zero; hover thrust is exact |
+| P5 | Crash: start at z = 0.3 m with action a₀ = −1 (lowest thrust, 0.4·m·g, so it sinks at 0.6·g) | `terminated` within 1 s, and that step's reward ≤ −49 | crash penalty 50 |
+| P6 | Learning worked: success on 10 random evaluation missions (seeds 1000–1009) with the trained model vs a uniform-random policy | trained ≥ 8/10, random ≤ 2/10 | the policy learned to fly, not chance |
+| P7 | Hover hold from (0.2, 0.1, 0.8) to (0, 0, 1) through `drone.sim.run`: error after 5 s | < 5 cm | same bar as MPPI (M6) |
+| P8 | Course (held out): `success`, zero wall contacts, max error < 0.3 m, final error < 5 cm, max tilt < 45° | as stated | same bar as O10 and M7 |
+
+P6–P8 need `models/ppo_one_drone.zip`; if it is missing they fail with a clear message (they are never skipped).
+
+### 7.5 Clarifications (from the test-writer; no tolerance changed)
+
+- P5's action a₀ = −1 is the lowest thrust the action allows (0.4·m·g), not zero thrust; the drone still sinks at 0.6·g.
+- P3 has no separate public function; it is checked through `PPOController` with a zeroed policy and through one
+  environment step.
+- P6: a mission "succeeds" if its episode ends by truncation, not termination; the random policy seeds its action
+  space with the mission seed.
+- P4 and P5 assume the alive bonus stays 1.0 and the crash penalty 50 when the other weights are tuned.
+- The mission generator also starts with a random 0–1 s hold, and a move is stretched beyond 4 s when needed to keep
+  its peak speed at or below 2.5 m/s (stage 3 review nit 4).
+- **For the faults stage:** PPO is trained only on the nominal drone. Training on a faulty drone would let it see the
+  fault, which the other controllers never get (stage 3 review risk 2).

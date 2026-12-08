@@ -1,0 +1,69 @@
+"""Train the one-drone PPO policy (SPEC 7.3) and save the model and its learning curve.
+
+    python train_ppo.py                     # 4M steps, 8 parallel environments, seed 0
+    python train_ppo.py --steps 2e6 --seed 1
+"""
+import argparse
+from pathlib import Path
+
+import matplotlib
+matplotlib.use("Agg")
+import matplotlib.pyplot as plt
+import numpy as np
+import torch
+from stable_baselines3 import PPO
+from stable_baselines3.common.monitor import load_results
+from stable_baselines3.common.vec_env import SubprocVecEnv, VecMonitor
+
+from drone.rl_env import DroneTrackEnv
+
+ROOT = Path(__file__).resolve().parent
+
+
+def make_env(rank, seed):
+    def _init():
+        env = DroneTrackEnv()
+        env.reset(seed=seed * 1000 + rank)
+        return env
+    return _init
+
+
+def plot_curve(log_dir, out):
+    df = load_results(str(log_dir))
+    steps, ret = np.cumsum(df["l"].values) * 1, df["r"].values
+    k = max(1, len(ret) // 200)
+    smooth = np.convolve(ret, np.ones(k) / k, mode="valid")
+    fig, ax = plt.subplots(figsize=(9, 4))
+    ax.plot(steps, ret, color="0.85", lw=0.5, label="episode return")
+    ax.plot(steps[k - 1:], smooth, color="#1B998B", lw=2, label=f"moving average ({k} episodes)")
+    ax.set(xlabel="policy steps (all environments)", ylabel="episode return",
+           title="PPO learning curve (one drone, random missions)")
+    ax.legend(); fig.tight_layout(); fig.savefig(out, dpi=150); plt.close(fig)
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--steps", type=float, default=4e6)
+    ap.add_argument("--seed", type=int, default=0)
+    ap.add_argument("--envs", type=int, default=8)
+    ap.add_argument("--out", default="models/ppo_one_drone.zip")
+    args = ap.parse_args()
+    torch.set_num_threads(1)
+    log_dir = ROOT / "results" / "ppo_logs"
+    log_dir.mkdir(parents=True, exist_ok=True)
+    venv = VecMonitor(SubprocVecEnv([make_env(i, args.seed) for i in range(args.envs)]), str(log_dir / "monitor"))
+    model = PPO("MlpPolicy", venv, n_steps=1024, batch_size=2048, n_epochs=10, learning_rate=3e-4, gamma=0.99,
+                gae_lambda=0.95, clip_range=0.2, ent_coef=0.0,
+                policy_kwargs=dict(net_arch=dict(pi=[128, 128], vf=[128, 128]), log_std_init=-0.5),
+                seed=args.seed, device="cpu", verbose=1)
+    model.learn(total_timesteps=int(args.steps))
+    out = ROOT / args.out
+    out.parent.mkdir(exist_ok=True)
+    model.save(str(out))
+    venv.close()
+    plot_curve(log_dir, ROOT / "results" / "ppo_learning_curve.png")
+    print(f"saved {out} and results/ppo_learning_curve.png")
+
+
+if __name__ == "__main__":
+    main()

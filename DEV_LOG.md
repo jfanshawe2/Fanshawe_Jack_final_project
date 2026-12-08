@@ -169,6 +169,62 @@ After F2–F4, D2 and the review fixes: **46 passed** (all stages).
 | LQR (bandwidth-matched) | 1.17 cm | 0.45 cm | 0.00 cm | 4.8° | 0 |
 | MPPI (smooth noise) | 6.45 cm | 2.41 cm | 2.94 cm | 7.7° | 0 |
 
+## Stage 3: PPO, one-drone version (2026-12-07)
+
+The spec (SPEC section 7) was written before any training; the tests were written from it by a separate agent that
+did not see `drone/rl_env.py`, `drone/controllers/ppo.py` or `train_ppo.py`.
+
+- **Setup:**
+  - Stable-Baselines3 PPO, 8 parallel environments, 4M policy steps, seed 0. About 15 min on the M1 Max
+    (about 4,400 steps/s).
+  - Random training missions only; the course is held out.
+  - Action: collective thrust and body rates at 50 Hz through the same 500 Hz rate loop as MPPI.
+- **Reward weights:** the initial values in SPEC 7.1 were used unchanged. No tuning was needed, so they are frozen as
+  written.
+- **Learning curve** (`results/ppo_learning_curve.png`): return rises from about −42 (an early crash) to about 400
+  (about 1.0 per step, near-perfect tracking) by about 1M steps, then holds. Occasional single-episode dips remain:
+  a few random missions still end in a crash late in training.
+- **First test run** (before the model existed): 3 failed (P6–P8, model missing, as designed), 10 passed.
+- **After training:** **59 passed** (all stages).
+- **Course (held out, never seen in training):** success, max error 3.94 cm, RMS 2.86 cm, final 2.66 cm, tilt 4.8°,
+  no wall contact.
+- **Infrastructure note:** the learning-curve plot first failed with
+  `ImportError: pandas is required for loading results`. pandas was added to requirements.txt; the model had already
+  been saved, so nothing was lost.
+- **SPEC wording:** P5 said "a₀ = −1 (no thrust)", but the action maps to 0.4·m·g at −1. Corrected; the test is
+  unaffected (SPEC 7.5).
+
+### Stage 3 review (fresh agent): no bugs
+
+- **Training and deployment match exactly:** the course flown through `DroneTrackEnv` and through
+  `sim.run(PPOController)` gave bit-identical positions at all 851 policy steps.
+- **Robust:**
+  - course from 4 offset starts: 4/4 succeed;
+  - course with the full random start perturbation: 5/5;
+  - 30 extra random missions: 30/30.
+- **Risk 1, steady offset:** PPO holds a fixed offset of about [0.3, 2.4, −1.1] cm wherever it hovers (no integral
+  action). Most of its course RMS (2.86 cm) and final error (2.66 cm) is this offset, not tracking lag. Expect it to
+  grow under faults; the planned memory version may remove it.
+- **Risk 2, fairness:** PPO trained on the true plant, which is fair now since every controller has correct
+  information. For the faults stage it is trained only on the nominal drone (SPEC 7.5).
+- **Risk 3, P6 is weak:** "success" only means no crash. Added
+  `tests/test_regression.py::test_stage3_ppo_tracks_random_missions`: mean RMS error < 0.15 m on the 10 P6 missions
+  (reviewer measured 4–11 cm). The bar was set after the review's measurement. It is stricter than P6, but it is not
+  a pre-registered tolerance.
+- **Nits:**
+  - mission-generator details recorded in SPEC 7.5;
+  - `PPOController` hard-codes `sim_dt = 0.002`, which matches the model;
+  - crash checks run at the end of each policy step, but evaluation uses `sim.metrics`, which checks every step.
+
+**Course, all four controllers (seed 0):**
+
+| Controller | Max error | RMS error | Final error | Max tilt | Wall contacts |
+|---|---|---|---|---|---|
+| Geometric | 1.08 cm | 0.38 cm | 0.00 cm | 4.8° | 0 |
+| LQR | 1.17 cm | 0.45 cm | 0.00 cm | 4.8° | 0 |
+| MPPI | 6.45 cm | 2.41 cm | 2.94 cm | 7.7° | 0 |
+| PPO | 3.94 cm | 2.86 cm (mostly a fixed offset) | 2.66 cm | 4.8° | 0 |
+
 ### Notes
 
 - Writing an mp4 straight into the OneDrive folder truncated it to 48 bytes on the second run. `run_course.py` now

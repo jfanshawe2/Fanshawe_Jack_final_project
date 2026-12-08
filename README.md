@@ -4,7 +4,7 @@ MECE 4990 final project: which drone controller still flies when the drone isn't
 Proposal and slides are in `docs/`. The specification, with every oracle and tolerance, is `SPEC.md`.
 
 **Done:** MuJoCo simulation of a Skydio X2 quadrotor, the test course, the two classical controllers (geometric and
-LQR) and MPPI. **Next:** PPO, the general AI models, and the faults.
+LQR), MPPI and PPO (one-drone version). **Next:** the general AI models and the faults.
 
 ## Setup
 
@@ -20,7 +20,8 @@ uv pip install -r requirements.txt
 ```
 python run_course.py            # all controllers through the course: scores + plots in results/
 python run_course.py --video    # also results/<controller>.mp4
-pytest -q                       # the oracle tests (SPEC section 4)
+python train_ppo.py             # train the PPO policy (~15 min, 8 parallel environments)
+pytest -q                       # the oracle tests
 ```
 
 ## The course
@@ -40,6 +41,10 @@ drone/controllers/geometric.py  geometric controller (Lee et al., 2010)
 drone/controllers/lqr.py        hover LQR
 drone/controllers/mppi.py       MPPI: samples thrust/body-rate plans with its own model, plus a rate loop
 drone/mppi_core.py              generic MPPI update (knows nothing about drones)
+drone/rl_env.py                 Gymnasium environment for training PPO (random missions, never the course)
+drone/controllers/ppo.py        PPO: trained policy flying thrust and body rates through the same rate loop
+train_ppo.py                    train PPO (Stable-Baselines3) and plot its learning curve
+models/                         trained policies
 drone/sim.py       run a controller through a mission, log and score it
 run_course.py      fly the course, print scores, save plots and videos
 tests/             oracle tests, written from SPEC.md by a separate agent

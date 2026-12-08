@@ -80,3 +80,31 @@ def test_F4_mppi_course_on_five_seeds():
     for seed in range(5):
         mt = metrics(run(MPPIController(P, cm, seed=seed), cm, model=m))
         assert mt["success"] and mt["wall_contacts"] == 0 and mt["max_error"] < 0.3, (seed, mt)
+
+
+def test_stage3_ppo_tracks_random_missions():
+    """Stage 3 review risk 3: P6 only checks 'no crash'. On the same 10 evaluation missions (seeds 1000-1009) the
+    trained policy's mean RMS position error must be below 0.15 m (reviewer measured 4-11 cm). Set after the review;
+    stricter than P6, not a pre-registered SPEC tolerance."""
+    from pathlib import Path
+
+    import numpy as np
+    from stable_baselines3 import PPO
+
+    from drone.rl_env import DroneTrackEnv
+
+    path = Path(__file__).resolve().parent.parent / "models" / "ppo_one_drone.zip"
+    assert path.exists(), f"trained model missing: {path}"
+    model = PPO.load(str(path), device="cpu")
+    env = DroneTrackEnv()
+    rms = []
+    for i in range(10):
+        obs, _ = env.reset(seed=1000 + i)
+        errs, done = [], False
+        while not done:
+            act, _ = model.predict(obs, deterministic=True)
+            obs, _, term, trunc, _ = env.step(act)
+            errs.append(np.linalg.norm(obs[0:3]))
+            done = term or trunc
+        rms.append(np.sqrt(np.mean(np.square(errs))))
+    assert np.mean(rms) < 0.15, rms
