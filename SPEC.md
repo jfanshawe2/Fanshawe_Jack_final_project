@@ -202,7 +202,7 @@ and returns (f, M) through the same rate loop. `.reset()` clears the held action
 ### 7.3 Training (`train_ppo.py`)
 
 Stable-Baselines3 PPO (Schulman et al., 2017), 8 parallel environments, MLP policy, seeded. Saves the model to
-`models/ppo_one_drone.zip` and the learning curve to `results/ppo_learning_curve.png`.
+`models/ppo_one_drone.zip` and the learning curve to `results/<model-stem>_learning_curve.png` (v1 kept as `ppo_learning_curve_no_yaw.png`).
 
 ### 7.4 Oracles and tolerances (fixed before training)
 
@@ -231,6 +231,48 @@ P6–P8 need `models/ppo_one_drone.zip`; if it is missing they fail with a clear
   its peak speed at or below 2.5 m/s (stage 3 review nit 4).
 - **For the faults stage:** PPO is trained only on the nominal drone. Training on a faulty drone would let it see the
   fault, which the other controllers never get (stage 3 review risk 2).
+
+### 7.6 Reward v2: hold the heading (student decision after the stage 4 review, 2026-12-07)
+
+The stage 4 review found that the v1 reward has no heading term, so every policy flew the course yawed about 40°,
+halving its lateral clearance in the opening (DEV_LOG, stage 4 review risk 1). The student approved adding one and
+retraining all three policies ("iterate on the PPO a bit"). This is a SPEC change after results, so it is recorded
+here and in DEV_LOG D4; the v1 models and results are kept (`models/no_yaw/`, `results/*_no_yaw*`).
+
+- **Reward:** r_v2 = r_v1 − w_ψ·(1 − cos(ψ − ψ_ref)), with ψ = atan2(R₁₀, R₀₀) the heading of the body x-axis and
+  ψ_ref = `ref.yaw` (0 for every training mission and for the course). w_ψ = 0.5 to start: 40° costs about 0.12 per
+  step, three times a 4 cm path error. The term is bounded in [0, 2·w_ψ] and zero on the reference, so P4 and P5 hold
+  unchanged. The observation is unchanged (R already carries the heading; ψ_ref is always 0 here, which is a
+  limitation: a policy trained this way can only hold heading 0).
+- **New reset option:** `options={"R": 3×3 rotation}` sets the initial attitude when `perturb=False` (default
+  identity), for P9.
+- **Iteration rule (the course stays held out):** a candidate is judged only on the 10 random evaluation missions of
+  P6 (seeds 1000–1009, `perturb` as in training): P6 must hold and the mean |ψ| over all policy steps must be
+  < 10°. If not, w_ψ or the training settings (length, learning rate, batch, epochs) may be changed and the policy
+  retrained; every attempt goes in DEV_LOG. (Widened from "w_ψ or the training length" before many-drones attempt 2,
+  which had not flown the course; DEV_LOG D4.)
+- **Precision condition (added before many-drones attempt 3, student approved; DEV_LOG F9):** the nominal RMS error on
+  the same 10 missions must also be no worse than that policy's v1 value + 1 cm (one drone 7.8 cm, many drones 8.4 cm,
+  memory 10.9 cm). Many-drones attempt 2 met the heading rule but tracked 2.6 cm worse and broke at 3 m/s wind on the
+  course; attempt 3 is therefore informed by a course result, which is disclosed.
+- **Many-drones attempt 4 (student: "One more try", DEV_LOG F10):** w_ψ = 1.0 for this policy only
+  (`DroneTrackEnv(yaw_weight=...)`, `train_ppo.py --yaw-weight`), original settings (lr 3e-4, batch 2048, 10 epochs),
+  8M steps. The same two conditions apply. The other two policies keep w_ψ = 0.5, so the rewards differ; this is
+  disclosed with the results. P9 checks the default w_ψ = 0.5.
+  The course (P8, X9, P10) is flown only on the final models.
+- Retrained models replace `models/ppo_one_drone.zip`, `ppo_many_drones.zip`, `ppo_memory.zip` with the same
+  settings as before (except many drones: the shipped model is attempt 4 below) (one drone: 4M steps, 8 envs, 128×128; many drones: 6M steps, 5 envs, 256×256; memory: 8M steps,
+  5 envs, 256×256, lr 1e-4, batch 4096, 5 epochs), then the PPO fault sweeps are re-run.
+
+| ID | Check | Tolerance | Why |
+|----|-------|-----------|-----|
+| P9 | Heading term: `perturb=False` on a still reference at (0, 0, 1) with initial attitude R = R_z(90°) (level, yawed 90°), action 0 for one policy step | r = 1 − w_ψ within 1e-3 | cos 90° = 0; position, velocity, action-change and speed terms are zero; the rate loop holds ω = 0 so ψ barely moves |
+| P10 | All three final policies on the held-out nominal course: max |ψ| over the run | < 15° | the v1 policies reached about 40–48°; the geometric controller stays within 1° |
+
+Clarifications from the test-writer (no tolerance changed):
+- P9 uses the final frozen w_ψ (currently 0.5); if w_ψ changes, P9's expected r = 1 − w_ψ changes with it.
+- The `R` option is ignored when `perturb=True` (the random tilt is used instead).
+- P10's max |ψ| is over every 2 ms simulation step of `drone.sim.run` on `course_mission()`.
 
 ## 8. Stage 4: making the drone wrong (faults), PPO's other two versions, breaking points
 

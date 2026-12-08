@@ -137,9 +137,10 @@ def main():
     notes = ("\n\nCaveats (stage 4 review, DEV_LOG):\n"
              "- PPO's action caps thrust at 1.6 m g, so its payload breaking point (needs 1.75 m g at 0.75) is"
              " action-limited, not learned.\n"
-             "- The PPO reward has no heading term: the policies fly the opening yawed ~40 deg, which halves their"
-             " lateral clearance (about 9 cm to about 4.4 cm). Wind, motor-loss and motor-lag breaking points for PPO"
-             " partly reflect this.\n"
+             "- PPO reward v2 (SPEC 7.6) penalises heading error (w_psi = 0.5; 1.0 for many drones, attempt 4, DEV_LOG"
+             " F10). The v1 policies flew the opening yawed ~40 deg; their results are in breaking_points_no_yaw.md.\n"
+             "- The many-drones policy took four attempts (DEV_LOG F9, F10); attempts 3 and 4 were informed by a"
+             " course result (attempt 2's wind sweep). Each was judged only on random missions before the course.\n"
              "- Apart from wind (gusts) and MPPI (sampling), the 10 runs per level differ only by a +-5 cm start"
              " offset that decays before the wall, so they are near-replicates.\n")
     (OUT / "breaking_points.md").write_text("Breaking point = first level with success rate below 50%. Higher is"

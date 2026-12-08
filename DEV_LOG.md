@@ -181,7 +181,7 @@ did not see `drone/rl_env.py`, `drone/controllers/ppo.py` or `train_ppo.py`.
   - Action: collective thrust and body rates at 50 Hz through the same 500 Hz rate loop as MPPI.
 - **Reward weights:** the initial values in SPEC 7.1 were used unchanged. No tuning was needed, so they are frozen as
   written.
-- **Learning curve** (`results/ppo_learning_curve.png`): return rises from about −42 (an early crash) to about 400
+- **Learning curve** (v1; now `results/ppo_learning_curve_no_yaw.png`): return rises from about −42 (an early crash) to about 400
   (about 1.0 per step, near-perfect tracking) by about 1M steps, then holds. Occasional single-episode dips remain:
   a few random missions still end in a crash late in training.
 - **First test run** (before the model existed): 3 failed (P6–P8, model missing, as designed), 10 passed.
@@ -360,6 +360,123 @@ clearance. It is fragile, not a robustness difference (see review finding 1 belo
   reaches the model. Suite: 81 passed.
 - **Prevention:** STAT tolerances on correlated noise use the correlated-sample standard error, written in the test
   docstring.
+
+## Stage 4b: PPO reward v2, hold the heading (2026-12-07)
+
+### D4. Add a heading term and retrain all three policies (student decision)
+
+- **Asked:** stage 4 review risk 1 (PPO flies the opening yawed ~40°). The student replied "Yep iterate on the PPO a
+  bit". Risk 2 (near-replicate sweep runs) was not answered and stays open.
+- **SPEC change after results:** SPEC 7.6. Reward gains −0.5·(1 − cos ψ_err); new reset option `R`; new oracles P9
+  and P10, fixed before training. Iteration is judged on random missions only (`eval_ppo.py`); the course stays held
+  out. The v1 models and results are kept in `models/no_yaw/` and `results/*_no_yaw*`.
+- **v1 baseline on the 10 evaluation missions** (`eval_ppo.py`, before any retraining):
+
+  | Policy | Missions | Success | Mean abs yaw | Max abs yaw | RMS error |
+  |---|---|---|---|---|---|
+  | one drone | nominal | 10/10 | 37.1° | 50.7° | 6.8 cm |
+  | many drones | nominal | 10/10 | 39.7° | 49.4° | 7.4 cm |
+  | many drones | random faults | 8/10 | 42.2° | 91.1° | 14.7 cm |
+  | memory | nominal | 10/10 | 93.1° | 180.0° | 9.9 cm |
+  | memory | random faults | 9/10 | 92.2° | 179.9° | 16.8 cm |
+
+  The memory policy does not just sit at an angle: it spins freely.
+
+- **Attempt 1 (w_ψ = 0.5, same training settings as v1):**
+  - one drone, nominal: 10/10, mean abs yaw 6.5°, max 10.1°, RMS error 6.0 cm. Passes the iteration rule.
+    Course: P6, P7, P8 and P10 pass.
+  - **One-drone sweep:** wind breaking point 3 → 6 m/s (success at 4 m/s now 10/10); payload 0.75, motor loss never,
+    lag 0.06 s and delay 0.06 s unchanged. This confirms the review's reading: v1's wind weakness was its heading,
+    not its fault handling.
+  - many drones: nominal 10/10, mean abs yaw **16.0°** (max 30.3°), RMS 8.8 cm; random faults 8/10, mean 15.7°
+    (max 43.2°), RMS 16.0 cm. **Fails the iteration rule** (mean < 10°). Not flown on the course. Kept in the
+    scratchpad as `ppo_many_yaw_attempt1.zip`.
+  - memory: nominal 10/10, mean abs yaw 1.8° (max 10.8°), RMS 8.0 cm; random faults 8/10, mean 2.1° (max 12.3°),
+    RMS 18.4 cm. Passes.
+  - **Memory course and sweep:** X9 and P10 pass. Motor-loss breaking point 0.5 → never (> 0.6); payload 0.75, lag
+    0.16 s, delay 0.08 s, wind 6 m/s unchanged (wind at 4 m/s now 9/10).
+- **Attempt 2, many drones only:** the memory policy, with the same reward and the gentler settings from F7 (lr 1e-4,
+  batch 4096, 5 epochs, 8M steps), held heading to 1.8°, so many drones is retrained with those settings. This keeps
+  one reward weight (w_ψ = 0.5) for all three policies. SPEC 7.6's iteration rule allowed changing only w_ψ or the
+  training length, so it was widened to "training settings" before attempt 2 (the many-drones model had not flown the
+  course).
+  - Attempt 2 result: nominal 10/10, mean abs yaw 9.2° (max 13.1°), RMS 10.0 cm; random faults 10/10, mean 6.9°,
+    RMS 15.5 cm. Passes the rule. X9 and P10 pass.
+
+### F9. Many-drones attempt 2 got worse in wind (breaking point 6 → 3 m/s)
+
+- **Symptom:** sweep success at wind 2 / 3 / 4 m/s: 8/10, 0/10, 0/10 (v1: 10/10, 9/10, 5/10). Seed 0 at 3 m/s:
+  y = 0.058–0.239 m at the wall, then 6015 wall-contact steps and a flip. The one-drone v2 at the same seed passes
+  the wall at y = 0.027 m.
+- **Hypotheses:** (1) the heading term itself costs wind tolerance; (2) the gentler training settings gave a less
+  precise policy.
+- **Evidence:**
+  - (1) ruled out: the one-drone and memory v2 policies, with the same reward, *improved* in wind.
+  - (2) supported: v2 many-drones has a final course error of 7.3 cm even with no wind, against 2.3 cm in v1
+    (one drone v2: 1.1 cm; memory v2: 2.8 cm). Its RMS on the random missions was also worse (10.0 cm against v1's
+    7.4 cm). The iteration rule checked heading only, so it passed.
+
+  | Wind | v1 many: final error, success | v2 many: final error, success |
+  |---|---|---|
+  | 0 m/s | 2.3 cm, 10/10 | 7.3 cm, 10/10 |
+  | 2 m/s | 3.2 cm, 10/10 | 8.5 cm, 8/10 |
+  | 3 m/s | 4.4 cm, 9/10 | 120 cm, 0/10 |
+
+- **Status:** open, student decision. Any further attempt is now informed by a course result, so it must be
+  disclosed (as F7 was).
+- **Decision:** the student said "okay" to attempt 3. SPEC 7.6 gains a precision condition, fixed before training:
+  nominal random-mission RMS ≤ v1 + 1 cm (many drones 8.4 cm). Attempt 3 uses the original settings (lr 3e-4,
+  batch 2048, 10 epochs, 256×256, 5 envs), longer: 10M steps. Attempt 2 is kept in the scratchpad as
+  `ppo_many_yaw_attempt2.zip`, with its sweep in `faults_with_many_attempt2.json`.
+
+### F10. No many-drones attempt meets both conditions
+
+- **Attempt 3 result:** nominal 10/10, mean abs yaw 13.0° (max 28.1°), RMS 9.2 cm; random faults 9/10, mean 8.5°,
+  RMS 14.9 cm. Fails heading (< 10°) and precision (≤ 8.4 cm). Not flown on the course.
+
+  | Many-drones attempt | Settings | Mean abs yaw | Nominal RMS | Heading rule | Precision rule |
+  |---|---|---|---|---|---|
+  | v1 (no heading term) | lr 3e-4, 6M | 39.7° | 7.4 cm | – | – |
+  | 1 | lr 3e-4, 6M | 16.0° | 8.8 cm | fail | fail |
+  | 2 | lr 1e-4, batch 4096, 5 epochs, 8M | 9.2° | 10.0 cm | pass | fail |
+  | 3 | lr 3e-4, 10M | 13.0° | 9.2 cm | fail | fail |
+
+- **Hypothesis (not tested):** without history the policy cannot tell which fault it is in. Motor loss makes holding
+  heading cost differential thrust, so it trades heading against path accuracy. The memory policy, with the same
+  reward and faults, gets both (1.8°, 8.0 cm).
+- **Status:** student decision (keep attempt 2 with disclosure, or try a heavier heading weight for this policy).
+- **Decision:** "One more try." Attempt 4: w_ψ = 1.0 for many drones only (new `yaw_weight` option; default 0.5
+  unchanged, P1–P5 and P9 pass), lr 3e-4, batch 2048, 10 epochs, 8M steps. It is saved as
+  `models/ppo_many_drones_a4.zip` until judged, with attempt 2 kept in place meanwhile.
+- **Attempt 4 result:** nominal 10/10, mean abs yaw 7.6° (max 14.7°), RMS 7.7 cm. **Passes both conditions.** With
+  random faults: 8/10, mean 10.1°, RMS 16.3 cm. Installed as `models/ppo_many_drones.zip`; X9 and P10 pass.
+  Sweep: payload 0.75, motor loss 0.4, lag 0.12 s, delay 0.06 s, wind 4 m/s. Kept because the rule chose it; there
+  was no further selection on course results. But the precision condition itself was written after seeing
+  attempt 2's course wind sweep, so attempt 4's selection is course-informed (as SPEC 7.6 says). Attempts 1–3 are in
+  the scratchpad (not in the repo).
+
+### Stage 4b result: breaking points, v1 → v2 (higher is better)
+
+| Fault | PPO one drone | PPO many drones | PPO memory |
+|---|---|---|---|
+| Payload | 0.75 → 0.75 | 0.75 → 0.75 | 0.75 → 0.75 |
+| Motor loss | never → never | 0.2 → 0.4 | 0.5 → never |
+| Motor lag | 0.06 → 0.06 s | 0.16 → 0.12 s | 0.16 → 0.16 s |
+| Sensor delay | 0.06 → 0.06 s | 0.06 → 0.06 s | 0.08 → 0.08 s |
+| Wind | 3 → 6 m/s | 6 → 4 m/s | 6 → 6 m/s |
+| Mean abs yaw (random missions) | 37.1° → 6.5° | 39.7° → 7.6° | 93.1° → 1.8° |
+
+Many drones v2 is attempt 4: w_ψ = 1.0 (the others 0.5) and 8M steps (v1 6M). Geometric, LQR and MPPI are unchanged
+(stage 4 table). The memory policy is best or joint-best among the PPOs on every fault (sole best on motor lag and
+sensor delay). On motor loss it ties PPO one drone for best of all six. On payload all PPOs tie at 0.75, which is an
+action limit (thrust cap), not a learned result.
+
+The precision condition was added after one drone and memory had been accepted; both meet it (6.0 ≤ 7.8 cm,
+8.0 ≤ 10.9 cm). The random-fault RMS and yaw figures from `eval_ppo.py` are what the policy *observed* (delayed
+under sensor delay) and cut short for crashed episodes; only the nominal figures drive the rules.
+Stage 4b review fixes: this paragraph (an earlier version overstated memory as "best of all six on motor loss and
+payload"), the F10 note, the SPEC settings bullet, a `yaw_weight` regression test, `W_YAW` as the single default,
+and the stale one-drone learning-curve file.
 
 ### Notes
 

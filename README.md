@@ -22,6 +22,7 @@ uv pip install -r requirements.txt
 python run_course.py            # all controllers through the course: scores + plots in results/
 python run_course.py --video    # also results/<controller>.mp4
 python train_ppo.py             # train the PPO policy (~15 min, 8 parallel environments)
+python eval_ppo.py models/ppo_one_drone.zip   # judge a policy on random missions only: success, heading, RMS (SPEC 7.6)
 python run_faults.py            # make the drone wrong: every fault x controller -> results/fault_*.png, breaking_points.md
 pytest -q                       # the oracle tests
 ```
@@ -46,6 +47,7 @@ drone/mppi_core.py              generic MPPI update (knows nothing about drones)
 drone/rl_env.py                 Gymnasium environment for training PPO (random missions, never the course)
 drone/controllers/ppo.py        PPO: trained policy flying thrust and body rates through the same rate loop
 train_ppo.py                    train PPO (Stable-Baselines3) and plot its learning curve
+eval_ppo.py                     judge a PPO policy on the 10 random evaluation missions (course held out)
 models/                         trained policies (one drone, many drones, memory)
 drone/faults.py                 the five faults (payload, motor loss, motor lag, sensor delay, wind)
 drone/sweep.py                  seeded fault sweeps and breaking points

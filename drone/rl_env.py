@@ -20,6 +20,7 @@ K_RATE = 20.0             # body-rate loop gain [1/s], same as MPPI
 RATE_SCALE = np.array([3.0, 3.0, 1.5])   # rad/s at |action| = 1
 THRUST_SCALE = 0.6        # f = m g (1 + 0.6 a0)
 W_PATH, W_VEL, W_SMOOTH, W_SPEED, ALIVE, CRASH = 1.0, 0.1, 0.05, 0.1, 1.0, 50.0
+W_YAW = 0.5              # reward v2 heading term (SPEC 7.6): the v1 policies flew the course yawed ~40 deg
 OBS_DIM = 25
 # "many drones" training ranges: about half the tested sweep range (SPEC 8.4)
 DR_RANGES = {"payload": 0.5, "motor_loss": 0.3, "motor_lag": 0.06, "sensor_delay": 0.04, "wind": 3.0}
@@ -70,6 +71,16 @@ def speed_along_path(v, v_ref):
     return min(float(v @ (v_ref / s)), s)
 
 
+def heading(R):
+    """Heading [rad] of the body x-axis in the world x-y plane: atan2(R10, R00)."""
+    return float(np.arctan2(R[1, 0], R[0, 0]))
+
+
+def heading_penalty(R, yaw_ref=0.0, w=W_YAW):
+    """Reward v2 heading term w_psi (1 - cos(psi - psi_ref)), in [0, 2 w_psi] (SPEC 7.6)."""
+    return w * (1.0 - np.cos(heading(R) - yaw_ref))
+
+
 def _random_rotation(rng, max_angle):
     axis = rng.normal(size=3)
     axis /= np.linalg.norm(axis)
@@ -83,13 +94,14 @@ class DroneTrackEnv(gym.Env):
 
     metadata = {"render_modes": []}
 
-    def __init__(self, scene="empty", episode_s=8.0, randomize=False, history=1):
+    def __init__(self, scene="empty", episode_s=8.0, randomize=False, history=1, yaw_weight=W_YAW):
         super().__init__()
         self.model = build_model(scene)
         self.params = params_from_model(self.model)  # nominal: the policy's actions are mapped with these
         self.data = mujoco.MjData(self.model)
         self.nominal = capture_nominal(self.model)
         self.randomize, self.history = randomize, ObsHistory(history)
+        self.yaw_weight = yaw_weight  # w_psi; 1.0 only for many-drones attempt 4 (SPEC 7.6, DEV_LOG F10)
         self.episode_s = episode_s
         self.n_sub = int(round(POLICY_DT / self.model.opt.timestep))
         self.observation_space = gym.spaces.Box(-np.inf, np.inf, (OBS_DIM * history,), np.float32)
@@ -141,7 +153,7 @@ class DroneTrackEnv(gym.Env):
             set_state(self.model, self.data, p0 + rng.uniform(-0.2, 0.2, 3), v=rng.uniform(-0.2, 0.2, 3),
                       R=_random_rotation(rng, np.radians(10)), w=rng.uniform(-0.3, 0.3, 3))
         else:
-            set_state(self.model, self.data, p0)
+            set_state(self.model, self.data, p0, R=np.asarray(options.get("R", np.eye(3)), float))
         self.t0 = self.data.time
         self.prev_action = np.zeros(4)
         self.history.reset()
@@ -174,7 +186,8 @@ class DroneTrackEnv(gym.Env):
         ref = self.mission.sample(t)
         e_p, e_v = s.p - ref.p, s.v - ref.v
         reward = (ALIVE - W_PATH * np.linalg.norm(e_p) - W_VEL * np.linalg.norm(e_v)
-                  - W_SMOOTH * float(np.sum((a - self.prev_action) ** 2)) + W_SPEED * speed_along_path(s.v, ref.v))
+                  - W_SMOOTH * float(np.sum((a - self.prev_action) ** 2)) + W_SPEED * speed_along_path(s.v, ref.v)
+                  - heading_penalty(s.R, ref.yaw, self.yaw_weight))
         crashed = self._ground_contact() or s.R[2, 2] < 0.0 or np.linalg.norm(e_p) > 1.0
         if crashed:
             reward -= CRASH

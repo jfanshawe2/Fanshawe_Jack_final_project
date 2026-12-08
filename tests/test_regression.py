@@ -177,3 +177,25 @@ def test_stage4_sweep_reproducible_with_wind_and_mppi():
     a = run_sweep(make_mppi, "wind", [2.0], 1)
     b = run_sweep(make_mppi, "wind", [2.0], 1)
     assert a == b
+
+
+def test_stage4b_yaw_weight_reaches_reward():
+    """Stage 4b review item 7: the shipped many-drones policy was trained with yaw_weight = 1.0 (SPEC 7.6 attempt 4).
+    P9's setup (still reference, yawed 90 deg, action 0) gives r = 1 - w_psi: 0.0 at w_psi = 1.0, 0.5 at the default.
+    The train_ppo.py default is the environment's W_YAW. Tolerance 1e-3 as P9."""
+    import numpy as np
+
+    import train_ppo
+    from drone.rl_env import W_YAW, DroneTrackEnv
+    from drone.trajectory import Mission
+
+    Rz90 = np.array([[0.0, -1.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0]])
+    opts = {"mission": Mission([((0, 0, 1.0), 0.0), ((0, 0, 1.0), 5.0)]), "perturb": False, "R": Rz90}
+    for w, expected in ((1.0, 0.0), (None, 1.0 - W_YAW)):
+        env = DroneTrackEnv() if w is None else DroneTrackEnv(yaw_weight=w)
+        env.reset(seed=0, options=opts)
+        r = env.step(np.zeros(4))[1]
+        assert abs(r - expected) < 1e-3, (w, r)
+    env = train_ppo.make_env(0, 0, yaw_weight=1.0)()
+    assert env.yaw_weight == 1.0
+    assert train_ppo.make_env.__defaults__[-1] == W_YAW
