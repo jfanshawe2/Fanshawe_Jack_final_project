@@ -357,3 +357,108 @@ the true state.
 - X6 checks MuJoCo's air model directly (gusts cannot be switched off through `sim.run`).
 - `sim.run`'s `seed` only seeds the gusts; the ±5 cm start offset is added by `run_sweep`, which always flies
   `course_mission()` on the course scene.
+
+## 9. Stage 5: how far ahead it can see (preview and weather)
+
+Written before any code (student decisions of 2026-12-08: random hidden opening, one shared planner, weather changes
+range, noise, dropouts and delay, gust preview left for a later stage). Numbers come from
+`docs/weather_sensing_research.md`. Tolerances in 9.7 are fixed now.
+
+### 9.1 The hidden opening (`drone.perception.Opening`, `place_opening(model, opening)`)
+
+- Each run draws the opening centre from its seed: y_o ~ U(−0.5, 0.5) m, z_o = 1.2 + U(−0.2, 0.2) m. The wall stays
+  at x = 3.6 m and the opening stays 0.8 m square. `place_opening` moves the four wall boxes in place:
+  - the left and right boxes shift by y_o and sit at height z_o;
+  - the bottom box spans z ∈ [0, z_o − 0.4];
+  - the top box spans z ∈ [z_o + 0.4, 2.4];
+  - the top and bottom boxes are centred at y_o.
+  Each box keeps its x position and thickness. Its bounding radius is updated so collisions stay correct.
+- The controllers and the planner do not know (y_o, z_o). Before they see the opening they assume the nominal centre
+  (0, 1.2), so the reference is exactly `course_mission()`.
+
+### 9.2 Sensor (`drone.perception.StereoSensor`)
+
+A forward stereo camera modelled on the Intel RealSense D435 used by Loquercio et al. (2021):
+
+- f = 337 px, baseline b = 0.05 m, frames at 30 Hz (one every 17 simulation steps of 2 ms, i.e. 34 ms).
+- **Simplification:** the camera looks along world +x and ignores the drone's attitude and field of view (FOV),
+  so the opening counts as in view whenever it is ahead. This is disclosed in the results.
+- **Geometry:** let the opening centre be at (dx, dy, dz) relative to the drone's centre of mass. The opening is
+  *in range* when 0 < dx ≤ D, where D is the preview distance.
+- **Measuring one frame:** take pixel coordinates u = f·dy/dx and v = f·dz/dx, and disparity d = f·b/dx. Add
+  independent Gaussian noise: σ_d to d, and σ_px = σ_d to u and v (the same sub-pixel matching quality). Then
+  back-project: x̂ = f·b/d̂, ŷ = û·x̂/f, ẑ = v̂·x̂/f. Frames with d̂ ≤ 0 are discarded. Depth noise therefore grows as
+  z²σ_d/(f·b) and lateral noise as about |dy|·σ_x/dx. This is the real stereo error structure.
+- **Dropout:** each in-range frame is lost with probability p_drop.
+- **Latency:** a frame captured at time t reaches the planner at t + L, rounded to whole simulation steps.
+- **Estimate:** the inverse-variance-weighted mean of all frames received so far, in world coordinates. The variance
+  of each frame comes from the linearised σ above. The planner uses the estimated centre (x̂_w, ŷ_w, ẑ_w).
+- Noise is seeded from the run seed and is independent of the opening draw.
+
+### 9.3 Weather levels (`drone.perception.WEATHER`)
+
+| Level | D (m) | σ_d (px) | p_drop | L (ms) |
+|---|---|---|---|---|
+| clear | 8 | 0.1 | 0 | 40 |
+| rain | 6 | 0.3 | 0.10 | 50 |
+| fog | 6 | 0.3 | 0.05 | 40 |
+| dense_fog | 4 | 0.5 | 0.15 | 50 |
+| smoke | 2.5 | 1.0 | 0.30 | 60 |
+| night_lit | 3 | 1.0 | 0.20 | 70 |
+
+There is also a `perfect(D)` sensor: range D, no noise, no dropout, no latency. "Night, unlit" is perfect(0), i.e.
+blind.
+
+### 9.4 Shared re-planner (`drone.perception.ReplannedMission`)
+
+The re-planner keeps the `Mission` interface (`sample(t)`, `phase(t)`, `total_time`), so every controller uses it
+unchanged. MPPI samples it over its horizon, so it sees the current plan ahead.
+
+- **Reference:** the reference is `course_mission()` plus a lateral and vertical offset o(t) = (0, o_y(t), o_z(t)).
+  The x motion is never changed. Before any estimate exists, o ≡ 0.
+- **When a new estimate arrives,** the target offset becomes (ŷ_w, ẑ_w − 1.2). A new quintic for o starts at that
+  time, from the current o, ȯ and ö, and ends at the target with zero rate and acceleration at a deadline t_d.
+  - t_d is the time at which the nominal reference x reaches x̂_w − 0.35 m (the drone's half-span plus a margin),
+    with a minimum duration of 0.15 s.
+  - If the estimate moves by less than 1 mm since the last re-plan, no re-plan happens.
+  - After t_d the offset is held, so the final hover is at (5, ŷ_w, ẑ_w).
+- **Continuity:** every re-plan keeps p, v and a continuous. This is the same planner and timing for every
+  controller.
+
+### 9.5 Running it (`drone.sim.run(..., perception=...)`, `run_preview.py`)
+
+- `run` gains `perception=None`. When it is given (sensor, opening, seed), the scene's opening is moved, the
+  mission is wrapped in `ReplannedMission`, and the sensor is stepped each simulation step before the controller.
+  Without it, behaviour is unchanged.
+- **Success** keeps the existing rule (no wall or ground contact after take-off, max error < 1 m against the
+  reference the controller was given, tilt < 90°). A new metric records the lateral and vertical miss at the wall:
+  the drone's (y, z) relative to the true centre when x crosses 3.6 m.
+- **Experiment E1, preview distance:** perfect(D) for D ∈ {0, 0.25, 0.5, 0.75, 1, 1.5, 2, 3, 4, 6, 8} m.
+- **Experiment E2, weather:** the six levels in 9.3.
+- In both experiments: all six controllers, nominal drone, 20 seeded runs per level (seed i sets the opening and the
+  noise). Plots show success rate against D (with a second axis in preview seconds, D divided by the reference
+  speed at the wall) and success rate per weather level, with Wilson 95% bands.
+- `results/preview.json` and `results/weather.json` hold the data; `results/preview.png` and `results/weather.png`
+  are the plots. A summary is added to `RESULTS.md`.
+
+### 9.6 What the opening draw means for the old caveat
+
+The per-run opening position is real variation between runs, so the "near-replicate runs" caveat does not apply to
+E1 and E2. The stage 4 fault sweeps are unchanged and keep that caveat.
+
+### 9.7 Oracles and tolerances (fixed before any code)
+
+| ID | Check | Tolerance | Why |
+|----|-------|-----------|-----|
+| W1 | `place_opening` at (y_o, z_o) = (0.3, 1.35): the faces around the opening are at y_o ± 0.4 and z_o ± 0.4; wall x position and thickness unchanged; bottom box from z = 0 | 1e-12 m | exact geometry |
+| W2 | Perfect sensor in range: the first estimate equals the true centre | 1e-12 m | no noise |
+| W3 | Out of range (dx > D or dx ≤ 0): no frame, no estimate | exact | definition |
+| W4 | Depth noise: 20,000 frames at dx = 2 m, dy = dz = 0, σ_d = 0.3 px: std of x̂ equals z²σ_d/(f·b) = 0.0712 m | within 5% | STAT: the std estimate's standard error is 0.5% at n = 20,000; 5% also absorbs the second-order bias of 1/d̂ |
+| W5 | Latency: with L = 40 ms, the first estimate appears exactly 20 simulation steps after the first in-range frame | exact | 40 ms / 2 ms |
+| W6 | Dropout: p_drop = 0.3 over 10,000 in-range frames: fraction dropped | 0.3 ± 0.014 | STAT: 3 binomial standard errors (0.0046 each) |
+| W7 | Re-planner continuity: at each re-plan time, p, v and a just before and after are equal | 1e-9 | full quintic boundary conditions |
+| W8 | Re-planner reaches its target: at t_d, o = target with zero ȯ and ö; afterwards it is held | 1e-9 | definition |
+| W9 | Blind (perfect(0)): the reference equals `course_mission()` at every step, and the log equals a stage 1 run when the opening is at (0, 1.2) | exact | nothing seen, nothing changes |
+| W10 | Same seed gives an identical run; different seeds move the opening | exact / not equal | seeded |
+| W11 | Feasibility: perfect(8), opening drawn per seed, geometric and LQR succeed on 20/20 seeds | 20/20 | with the opening seen from the start the task must be easy, or the experiment measures the planner, not preview |
+| W12 | Plain-language sanity: E1 success at D = 8 is at least E1 success at D = 0 for every controller | ≥ | more preview must not hurt on average; a violation is investigated, not hidden |
