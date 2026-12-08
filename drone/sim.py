@@ -8,7 +8,8 @@ import numpy as np
 from .controllers.lqr import rpy_from_R
 from .faults import FaultRuntime, Faults, apply_static, capture_nominal
 from .mixer import thrusts_from_wrench
-from .perception import WALL_X, ReplannedMission, StereoSensor, place_opening
+from .perception import (WALL_X, MultiStereoSensor, MultiWallReplanner, Opening, ReplannedMission, StereoSensor,
+                         place_opening, place_openings)
 from .model import BODY, build_model, params_from_model
 from .state import get_state, set_state
 from .trajectory import Mission, Ref
@@ -64,12 +65,18 @@ def run(controller, mission=None, model=None, p0=None, duration=None, motors_off
         start = np.asarray(p0 if p0 is not None else (0, 0, 1.0), float)
         mission = Mission([(start, duration or 1.0)])
     start = np.asarray(p0, float) if p0 is not None else mission.sample(0.0).p
-    sensor = None
+    sensor, multi = None, False
     if perception is not None:
         spec, opening = perception
-        place_opening(model, opening)
-        mission = ReplannedMission(mission)
-        sensor = StereoSensor(spec, opening, seed, model.opt.timestep)
+        multi = not isinstance(opening, Opening)  # a tuple of openings: course B (SPEC 10.7)
+        if multi:
+            place_openings(model, opening)
+            mission = MultiWallReplanner(mission)
+            sensor = MultiStereoSensor(spec, opening, seed, model.opt.timestep)
+        else:
+            place_opening(model, opening)
+            mission = ReplannedMission(mission)
+            sensor = StereoSensor(spec, opening, seed, model.opt.timestep)
         if hasattr(controller, "mission"):
             base_mission = controller.mission  # restored at the end so a reused controller is not left stale
             controller.mission = mission  # MPPI looks ahead along the re-planned path, not the base one
@@ -92,7 +99,12 @@ def run(controller, mission=None, model=None, p0=None, duration=None, motors_off
         t = data.time
         s = get_state(model, data)
         seen = rt.observe(s)  # sensor delay: the controller sees an older state; the log keeps the true one
-        if sensor is not None and sensor.step(k, s.p):
+        if sensor is not None and multi:
+            changed = sensor.step(k, s.p)
+            mission.tick(t, sensor.estimates)
+            for i in changed:
+                mission.update(t, i, sensor.estimates[i])
+        elif sensor is not None and sensor.step(k, s.p):
             mission.update(t, sensor.estimate)
         ref = mission.sample(t)
         if motors_off:
@@ -138,10 +150,20 @@ def metrics(log, opening=None):
         "ground_contacts": int(log.ground_contacts[int(np.argmax(log.ground_contacts == 0)):].sum()),
         "rms_by_phase": per_phase,
     }
-    if opening is not None:
+    if isinstance(opening, Opening):
         past = np.flatnonzero(log.p[:, 0] >= WALL_X)
         out["miss_y"] = float(log.p[past[0], 1] - opening.y) if past.size else float("nan")
         out["miss_z"] = float(log.p[past[0], 2] - opening.z) if past.size else float("nan")
+    elif opening is not None:  # course B: per-wall misses and walls passed before the first wall contact
+        hit = np.flatnonzero(log.wall_contacts > 0)
+        t_hit = hit[0] if hit.size else len(log.t)
+        passed = 0
+        for i, op in enumerate(opening, 1):
+            past = np.flatnonzero(log.p[:, 0] >= op.x)
+            out[f"miss_y_{i}"] = float(log.p[past[0], 1] - op.y) if past.size else float("nan")
+            out[f"miss_z_{i}"] = float(log.p[past[0], 2] - op.z) if past.size else float("nan")
+            passed += bool(past.size and past[0] < t_hit)
+        out["walls_passed"] = passed
     out["success"] = bool(out["wall_contacts"] == 0 and out["ground_contacts"] == 0
                           and out["max_error"] < 1.0 and out["max_tilt_deg"] < 90.0)
     return out

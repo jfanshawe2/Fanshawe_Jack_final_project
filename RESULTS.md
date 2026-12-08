@@ -131,3 +131,51 @@ controller's precision do. A faster course would be needed to make weather decis
 - The camera looks straight ahead and ignores tilt and field of view.
 - The sensor knows the drone's true position (perfect self-localisation).
 - One shared planner for all controllers.
+
+## Course B: faster and harder (stage 6)
+
+Three walls at x = 4, 8 and 12 m, each with its own hidden opening (consecutive openings up to 1 m apart sideways),
+flown at a constant cruise speed. The sensor and planner are as in stage 5, extended to several walls. 20 runs per
+level; success = all three walls cleared. Full tables: `results/course_b.md`; plots: `results/course_b_*.png`.
+
+| Controller | 1.5 m/s | 2.5 m/s | 3.5 m/s | 4.5 m/s | Smoke, 3.5 m/s | Night, 3.5 m/s | Sight needed, 3.5 m/s |
+|---|---|---|---|---|---|---|---|
+| Geometric | 20 | 20 | 20 | 20 | 11 | 12 | 3 m |
+| LQR | 20 | 20 | 14 | 16 | 7 | 10 | 4 m |
+| PPO one drone (fast) | 20 | 18 | 11 | 15 | 2 | 11 | 4 m |
+| PPO memory (fast) | 20 | 17 | 13 | 0 | 1 | 3 | 4 m |
+| MPPI | 20 | 20 | 9 | 1 | 0 | 0 | never |
+| PPO many drones (fast) | 20 | 13 | 9 | 0 | 0 | 7 | never |
+
+**What it shows:**
+
+- **Speed matters.** Every controller succeeds at 1.5 m/s. By 3.5 m/s only geometric still clears all three walls
+  every time. Failures cluster on the same hard layouts (seeds 0, 3, 7, 11, 13 and 18 fail for most controllers),
+  where consecutive openings jump 0.7–0.8 m sideways.
+- **Weather matters at speed.** Rain and fog barely change anything. Smoke (2.5 m of sight) and night (3 m) cut most
+  controllers sharply, because their sight falls below the 3–4 m (about 1 s) needed at 3.5 m/s.
+- **Geometric dominates, within scope.** Its feedforward is exact and nonlinear: at 4.5 m/s it reaches 53° of tilt
+  with the motors far from saturation, and its worst miss is 9.4 cm sideways. This holds for the nominal drone with
+  its true state known. Stage 4 showed it is less robust to model errors than PPO with memory.
+- **Fault robustness costs agility.** The memory PPO, the most robust to faults, scores 0/20 at 4.5 m/s. Its thrust
+  hits PPO's 1.6·m·g action cap on the hard start ramp (9.5 m/s² forward). It lags 0.3 m and drifts about 13 cm
+  sideways into wall 1's side box. The one-drone PPO, with the same cap, gets through that ramp.
+- **LQR sags at speed.** Its feedforward assumes small angles (no 1/cos thrust compensation), giving a mean height
+  miss of −0.32 m at wall 1 at 4.5 m/s.
+- **Non-monotone speed results** (LQR 14 → 16 and PPO one drone 11 → 15 from 3.5 to 4.5 m/s) are not significant on
+  paired seeds (LQR: 3 seeds fail only at 3.5, 1 only at 4.5; McNemar p ≈ 0.6).
+
+**Caveats:**
+
+- **Sight saturates at 4 m by construction.** Wall 1 is in range from the start, and the planner only targets the
+  next wall, which is always within 4 m. So seeing further than 4 m cannot help, and "sight needed" is capped at the
+  wall spacing. Clear, rain, fog and dense fog (all ≥ 4 m) differ only in noise and dropout.
+- **"Walls passed" in the plots is generous.** It counts walls whose x the centre crossed before the first contact,
+  so a wall clipped by an arm just after the centre crossed still counts.
+- **The fast PPO policies (up to 5 m/s) took four attempts each** (DEV_LOG stage 6). Only many drones met the pre-set
+  acceptance rule. By the student's decision, one drone (attempt 2) and memory (attempt 3) ship as the best attempts
+  by the pre-set random-mission numbers. They miss the old-mission precision bar by 0.56 cm and 0.02 mm (0.12 mm
+  against the rounded 9.0 cm). Course B results never influenced the choice.
+- **Many drones uses w_ψ = 1.0; the other two use 0.5.**
+- **Planner detail:** after a switch to a wall that already had an estimate, the next frame is still treated as a
+  first sighting. That is one extra forced re-plan per wall, harmless with a perfect sensor.

@@ -565,3 +565,120 @@ separate agent from the SPEC.
   into `results/stage5_v1/`.
 - **Disclosed:** perfect self-localisation; the sensor uses the true state; T_a assumes a start from rest (a mid-flight
   re-plan can exceed a_max; W18 bounds it at 3·a_max); `n_rejected` includes the frame the filter re-initialises from.
+
+## Stage 6: course B, a faster, harder course (2026-12-08)
+
+- **Approval:** the student approved SPEC 10 as drafted and chose option B (retrain PPO up to 5 m/s). The fast models
+  are new files, so the stage 1–5 results keep their models.
+- **Baseline: current (2.5 m/s) policies on the fast evaluation missions** (`eval_ppo.py --max-speed 5`, before any
+  retraining):
+
+  | Policy | Success | Mean abs yaw | Max abs yaw | RMS error |
+  |---|---|---|---|---|
+  | one drone | 8/10 | 6.4° | 46.5° | 11.6 cm |
+  | many drones | 9/10 | 7.6° | 21.4° | 13.3 cm |
+  | memory | 10/10 | 2.6° | 29.4° | 12.3 cm |
+
+- **SPEC 10.7 ramp correction:** the first draft of 10.7 had 2 s ramps, which would put wall 1 inside the ramp at
+  V = 4.5. I fixed it to T_r = min(2, 4/V) before any code or tests. The cost: at 4.5 m/s the start ramp needs a
+  peak of 9.5 m/s² forward (about 44° of tilt).
+- **Design detail beyond 10.2:** each wall's first real sighting always re-plans, even when the switch to that wall
+  had already re-planned towards its nominal centre. Without this, a late first sighting could be blocked by the
+  commit rule. SPEC 9.10's first-sighting rule is applied per wall.
+- **Smoke test** (perfect(16), 4 seeds): geometric 4/4 at 1.5, 3.5 and 4.5 m/s; LQR 4/4, 2/4 and 3/4 (failures after
+  1–2 walls). The course separates the controllers where course A did not.
+- **Brittle test:** `test_stage4b_yaw_weight_reaches_reward` read `make_env`'s *last* default, so adding `max_speed`
+  broke it (2.5 ≠ 0.5). It now checks `yaw_weight`'s default by name; the check is unchanged.
+- **Fast one drone, attempt 1** (w_ψ = 0.5, 4M steps, 8 environments): fast missions 10/10 with mean abs yaw
+  **10.8°** (max 28.7°) and RMS 10.2 cm; original missions 10/10 with mean abs yaw **10.3°** and RMS **8.1 cm**.
+  It fails acceptance on yaw (< 10°) and on original-mission RMS (≤ 7.0 cm). Kept in the scratchpad.
+  **Attempt 2:** w_ψ = 1.0 (the fix that worked for many drones in stage 4b), 6M steps, otherwise unchanged.
+- **Fast many drones and memory, attempt 1** (from scratch, shipped settings):
+  - many drones: fast missions 10/10, mean abs yaw **11.0°**, RMS 15.4 cm; original missions mean abs yaw 12.3°,
+    RMS **12.5 cm** (bar 8.7);
+  - memory: fast missions 10/10, mean abs yaw **10.1°**, RMS 16.7 cm; original missions mean abs yaw 11.0°, RMS
+    **10.7 cm** (bar 9.0).
+
+  Both fail acceptance. On fast missions both are also worse than the old 2.5 m/s policies (12–13 cm): the wider
+  mission range spread the same training budget thinner.
+- **Attempt 2 for many drones and memory: fine-tune from the shipped 2.5 m/s policy** (new `train_ppo.py --init`:
+  same architecture, weights copied, this run's optimiser). lr 1e-4, 4M steps, the same w_ψ and faults as each
+  shipped version. The idea is to keep the precision the shipped policies already have and add speed.
+- **Attempt 2 results:**
+
+  | Fast policy | Fast missions | Original missions | Verdict |
+  |---|---|---|---|
+  | one drone (from scratch, w_ψ 1.0, 6M) | 10/10, yaw 3.2°, RMS 10.3 cm | yaw 3.5°, RMS **7.6 cm** (bar 7.0) | fails precision |
+  | many drones (fine-tuned) | 9/10, yaw 2.4°, RMS 13.0 cm | yaw 1.6°, RMS 8.4 cm (bar 8.7) | **passes** |
+  | memory (fine-tuned, lr 1e-4) | 10/10, yaw 5.1°, RMS 16.1 cm | yaw 5.8°, RMS **10.2 cm** (bar 9.0) | fails precision |
+
+  Stage 1 course: many-fast success, 0 walls, max error 0.086 m, max yaw 4.8°, so X9 and P10 pass and it is
+  **accepted**. One-fast and memory-fast also fly the stage 1 course cleanly (max errors 0.058 and 0.089 m, max yaw
+  6.3° and 9.7°), but they fail the precision rule, so they are not accepted.
+- **Attempt 3:** one drone fine-tuned from the shipped policy (lr 1e-4, 4M, w_ψ 0.5: the recipe that worked for many
+  drones); memory fine-tuned again at lr 3e-5 to keep more of its precision.
+- **Attempt 3 results** (bars recomputed exactly as the current model's RMS + 1 cm: one drone 7.040, many drones
+  8.654, memory 9.010 cm; SPEC 10.6 quotes them rounded):
+  - one drone (fine-tuned, lr 1e-4): fast missions 9/10, yaw 4.3° (max 118.7°); original missions yaw 3.3°, RMS
+    **8.381 cm**. Fails; worse than attempt 2 (7.60 cm).
+  - memory (fine-tuned, lr 3e-5): fast missions 10/10, yaw 5.6°; original missions yaw 5.9°, RMS **9.012 cm** against
+    9.010. Fails by 0.02 mm. The stage 1 course is clean (max error 0.091 m, max yaw 7.0°).
+- **Decision:** I offered the student three options: use the closest attempts with disclosure, keep retraining, or
+  relax the bar. The student chose **keep retraining**.
+- **Attempt 4:** one drone fine-tuned at lr 3e-5; memory fine-tuned at lr 2e-5. Lower fine-tuning rates have kept more
+  of the original precision (memory: 10.2 cm at 1e-4, then 9.01 cm at 3e-5).
+- **Course B so far** (MPPI and many-fast PPO, all experiments run): speed 1.5/2.5/3.5/4.5 m/s gave MPPI 20, 20, 9, 1
+  and many-fast 20, 13, 9, 0 (out of 20). Weather at 3.5 m/s and preview tables are in `results/course_b_*.json`.
+- **Attempt 4 results:**
+  - one drone (fine-tuned, lr 3e-5): fast missions 8/10, yaw 5.2°, RMS 15.1 cm; original missions yaw 4.3°, RMS
+    **11.08 cm**. Fails, and is the worst of the four attempts.
+  - memory (fine-tuned, lr 2e-5): fast missions 10/10, yaw 4.1°, RMS 14.2 cm; original missions yaw 3.0°, RMS
+    **9.051 cm** against 9.010. Fails by 0.04 cm.
+- **Pattern over four attempts:**
+
+  | Attempt | One drone, original-mission RMS | Memory, original-mission RMS |
+  |---|---|---|
+  | 1 | 8.10 cm | 10.7 cm |
+  | 2 | 7.60 cm | 10.2 cm |
+  | 3 | 8.38 cm | 9.012 cm |
+  | 4 | 11.08 cm | 9.051 cm |
+
+  The bars are 7.04 and 9.01 cm. The spread between attempts with similar settings (one drone: 7.6–11.1 cm) is wider
+  than the 1 cm allowance, so the precision bar is now testing training-run luck as much as the method. Attempt
+  models are in the scratchpad. Back to the student.
+- **Decision:** the student chose "use best attempts, disclose". Shipped fast models:
+  - **one drone attempt 2:** 7.60 cm on the original missions against a 7.04 cm bar; fast missions 10/10, yaw 3.2°;
+  - **memory attempt 3:** 9.012 cm against 9.010 cm; fast missions 10/10, yaw 5.6°;
+  - **many drones attempt 2:** passed.
+
+  Both were chosen only by the pre-set random-mission numbers, never by course B. Both fly the stage 1 course
+  cleanly. Their acceptance misses are disclosed in RESULTS.md. Every rejected attempt is kept in
+  `models/fast_attempts/`.
+
+### Stage 6 review (fresh agent): no code bugs; descriptions corrected
+
+- **Verified:**
+  - 172 passed.
+  - 7 re-run cells match the JSON field for field.
+  - The CourseB reference is continuous, with every wall inside the cruise section.
+  - All 12 boxes refit, with collisions live at the moved positions.
+  - The per-wall sensor streams are independent.
+  - Switching and per-wall first sighting work.
+  - No hidden-information leaks.
+  - The stage 5 path is unchanged.
+  - C8 holds.
+  - The fast PPO picks equal the lowest pre-set original-mission RMS; course B could not have changed them.
+- **Corrected:**
+  - **RESULTS.md stage 6 section:** written. It was missing, although this log already said the acceptance misses
+    were disclosed there.
+  - **walls_passed:** it counts a wall clipped just after the centre crossed it (53 failed runs report 3). Kept as
+    SPEC'd, now caveated in the plot, `course_b.md` and RESULTS.md, with a regression test on a synthetic log.
+  - **Preview saturation:** E5 saturates at D = 4 m (wall 1 in range at k = 0; the next wall always within 4 m;
+    perfect-sensor runs bit-identical for D = 4, 6, 8 for geometric, LQR and memory). Disclosed.
+  - **Memory at 4.5 m/s:** I first said it "falls 0.5 m behind". Measured: thrust at the 1.6 g cap, x lag 0.30 m,
+    and a decisive +0.13 m sideways drift into wall 1's side box; one-drone fast flies the same ramp cleanly. Fixed.
+  - **Non-monotone speed (LQR, PPO one drone):** paired seeds, not significant (LQR McNemar p ≈ 0.6), with common hard
+    layouts. LQR sag at 4.5 (mean miss_z_1 −0.32 m) comes from its small-angle feedforward. Logged and disclosed.
+  - **Geometric's dominance:** scoped to the nominal drone with its true state.
+  - **Extra forced re-plan after a switch to a known estimate:** disclosed, not changed (changing it would need a
+    re-run).

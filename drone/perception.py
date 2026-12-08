@@ -32,14 +32,15 @@ GATE_RESET = 3        # consecutive gate rejections that re-initialise the filte
 
 @dataclass(frozen=True)
 class Opening:
-    """Centre of the 0.8 m square opening in the wall at x = 3.6 m: lateral y [m], height z [m]."""
+    """Centre of a 0.8 m square opening: lateral y [m], height z [m], wall x [m] (3.6 for the stage 1 course)."""
 
     y: float = 0.0
     z: float = NOMINAL_Z
+    x: float = WALL_X
 
     @property
     def centre(self):
-        return np.array([WALL_X, self.y, self.z])
+        return np.array([self.x, self.y, self.z])
 
 
 def sample_opening(seed):
@@ -50,6 +51,20 @@ def sample_opening(seed):
     return Opening(y, z)
 
 
+COURSE_B_WALLS = (4.0, 8.0, 12.0)
+
+
+def sample_openings(seed, walls=COURSE_B_WALLS):
+    """Draw one hidden opening per wall for run `seed`: y1, z1, y2, z2, ... (SPEC 10.1, 10.7)."""
+    rng = np.random.default_rng(seed)
+    out = []
+    for x in walls:
+        y = float(rng.uniform(-0.5, 0.5))
+        z = NOMINAL_Z + float(rng.uniform(-0.2, 0.2))
+        out.append(Opening(y, z, float(x)))
+    return tuple(out)
+
+
 def _set_box(model, name, pos, size):
     gid = model.geom(name).id
     model.geom_pos[gid] = pos
@@ -58,16 +73,28 @@ def _set_box(model, name, pos, size):
     model.geom_aabb[gid] = [0.0, 0.0, 0.0, *size]
 
 
-def place_opening(model, opening):
-    """Move the four wall boxes of a course-scene model (in place) so the opening is centred at (3.6, y, z)."""
-    y, z = opening.y, opening.z
+def _move_wall(model, prefix, opening):
+    """Move one wall's four boxes (geoms `{prefix}bottom` etc.) so its opening is centred at opening.centre."""
+    x, y, z = opening.x, opening.y, opening.z
     t = 0.06  # half-thickness, unchanged
     hb = (z - HALF) / 2.0
     ht = (WALL_TOP - (z + HALF)) / 2.0
-    _set_box(model, "wall_bottom", [WALL_X, y, hb], [t, WALL_HALF_WIDTH, hb])
-    _set_box(model, "wall_top", [WALL_X, y, z + HALF + ht], [t, WALL_HALF_WIDTH, ht])
-    _set_box(model, "wall_left", [WALL_X, y + HALF + SIDE_HALF_WIDTH, z], [t, SIDE_HALF_WIDTH, HALF])
-    _set_box(model, "wall_right", [WALL_X, y - HALF - SIDE_HALF_WIDTH, z], [t, SIDE_HALF_WIDTH, HALF])
+    _set_box(model, prefix + "bottom", [x, y, hb], [t, WALL_HALF_WIDTH, hb])
+    _set_box(model, prefix + "top", [x, y, z + HALF + ht], [t, WALL_HALF_WIDTH, ht])
+    _set_box(model, prefix + "left", [x, y + HALF + SIDE_HALF_WIDTH, z], [t, SIDE_HALF_WIDTH, HALF])
+    _set_box(model, prefix + "right", [x, y - HALF - SIDE_HALF_WIDTH, z], [t, SIDE_HALF_WIDTH, HALF])
+
+
+def place_opening(model, opening):
+    """Move the four wall boxes of a course-scene model (in place) so the opening is centred at (3.6, y, z)."""
+    _move_wall(model, "wall_", Opening(opening.y, opening.z, WALL_X))
+    _refit_world_bvh(model)
+
+
+def place_openings(model, openings):
+    """Course B: move wall i's boxes (`wall{i}_*`, i = 1, 2, 3) to opening i, then refit the BVH once (SPEC 10.2)."""
+    for i, op in enumerate(openings, 1):
+        _move_wall(model, f"wall{i}_", op)
     _refit_world_bvh(model)
 
 
@@ -266,11 +293,14 @@ class ReplannedMission:
                 lo = mid
         return hi
 
-    def update(self, t, estimate):
-        """Re-plan from time t towards the estimated opening centre (3,). Returns True if it re-planned."""
+    def update(self, t, estimate, force=False):
+        """Re-plan from time t towards the estimated opening centre (3,). Returns True if it re-planned.
+
+        `force` treats the update as a first sighting (used when course B switches to the next wall).
+        """
         est = np.asarray(estimate, float)
         target = np.clip(np.array([est[1], est[2] - NOMINAL_Z]), -CLAMP, CLAMP)
-        if self.last_estimate is not None:  # the first sighting always re-plans
+        if self.last_estimate is not None and not force:  # the first sighting always re-plans
             if (np.linalg.norm(est - self.last_estimate) <= REPLAN_TOL or t - self.replan_times[-1] < REPLAN_GAP
                     or self.deadline - t < COMMIT_S):
                 return False
@@ -295,6 +325,78 @@ class ReplannedMission:
         o, od, odd = self._offset(t)
         return Ref(p=r.p + np.array([0.0, o[0], o[1]]), v=r.v + np.array([0.0, od[0], od[1]]),
                    a=r.a + np.array([0.0, odd[0], odd[1]]), yaw=r.yaw)
+
+    def phase(self, t):
+        return self.base.phase(t)
+
+
+class MultiStereoSensor:
+    """Course B: one StereoSensor (one information filter) per opening, wall i seeded with [seed, i] (SPEC 10.2)."""
+
+    def __init__(self, spec, openings, seed=0, dt=0.002):
+        self.sensors = [StereoSensor(spec, op, seed=0, dt=dt) for op in openings]
+        for i, sen in enumerate(self.sensors):
+            sen.rng = np.random.default_rng([seed, i])
+
+    @property
+    def estimates(self):
+        return [s.estimate for s in self.sensors]
+
+    def step(self, k, p):
+        """Advance every per-wall sensor; returns the indices of walls whose estimate changed."""
+        return [i for i, s in enumerate(self.sensors) if s.step(k, p)]
+
+
+class MultiWallReplanner:
+    """Course B: the stage 5 re-planner aimed at the next wall ahead of the nominal reference (SPEC 10.2)."""
+
+    def __init__(self, base):
+        self.base = base
+        self.walls = tuple(base.wall_x)
+        self.inner = ReplannedMission(base)
+        self.total_time = base.total_time
+        self.yaw = getattr(base, "yaw", 0.0)
+        self.current = 0  # the wall being targeted
+        self.sighted = set()  # walls whose first real estimate has been used (that one always re-plans)
+
+    def active_wall(self, t):
+        x = self.base.sample(t).p[0]
+        for i, wx in enumerate(self.walls):
+            if x < wx + CLEARANCE:
+                return i
+        return None
+
+    def tick(self, t, estimates):
+        """Call every step: on passing a wall, re-plan at once to the next wall's estimate or its nominal centre."""
+        a = self.active_wall(t)
+        if a is None or a == self.current:
+            return False
+        self.current = a
+        est = estimates[a] if estimates[a] is not None else np.array([self.walls[a], 0.0, NOMINAL_Z])
+        return self.inner.update(t, est, force=True)
+
+    def update(self, t, i, estimate):
+        """Re-plan towards wall i's estimate if wall i is the active one (SPEC 9.10 rules)."""
+        if i != self.current or self.active_wall(t) != i:
+            return False
+        first = i not in self.sighted
+        self.sighted.add(i)
+        return self.inner.update(t, estimate, force=first)
+
+    @property
+    def replan_times(self):
+        return self.inner.replan_times
+
+    @property
+    def deadline(self):
+        return self.inner.deadline
+
+    @property
+    def target(self):
+        return self.inner.target
+
+    def sample(self, t):
+        return self.inner.sample(t)
 
     def phase(self, t):
         return self.base.phase(t)

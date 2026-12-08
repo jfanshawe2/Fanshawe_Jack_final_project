@@ -54,6 +54,7 @@ def main():
     ap.add_argument("--lr", type=float, default=3e-4)
     ap.add_argument("--batch", type=int, default=2048)
     ap.add_argument("--epochs", type=int, default=10)
+    ap.add_argument("--init", default=None, help="fine-tune: start from this model's weights (SPEC 10.6)")
     ap.add_argument("--max-speed", type=float, default=2.5, help="training mission speed cap (SPEC 10.6)")
     ap.add_argument("--yaw-weight", type=float, default=W_YAW, help="heading reward weight w_psi (SPEC 7.6)")
     args = ap.parse_args()
@@ -68,6 +69,8 @@ def main():
                 gae_lambda=0.95, clip_range=0.2, ent_coef=0.0,
                 policy_kwargs=dict(net_arch=dict(pi=[args.net] * 2, vf=[args.net] * 2), log_std_init=-0.5),
                 seed=args.seed, device="cpu", verbose=1)
+    if args.init:  # same architecture: copy the trained weights, keep this run's optimiser settings
+        model.policy.load_state_dict(PPO.load(str(ROOT / args.init), device="cpu").policy.state_dict())
     model.learn(total_timesteps=int(args.steps))
     out = ROOT / args.out
     out.parent.mkdir(exist_ok=True)

@@ -6,7 +6,8 @@ import mujoco
 import numpy as np
 
 ASSETS = Path(__file__).resolve().parent.parent / "assets"
-SCENES = {"empty": ASSETS / "scene_empty.xml", "course": ASSETS / "scene_course.xml"}
+SCENES = {"empty": ASSETS / "scene_empty.xml", "course": ASSETS / "scene_course.xml",
+          "course_b": ASSETS / "scene_course_b.xml"}
 BODY = "x2"
 MOTORS = ("thrust1", "thrust2", "thrust3", "thrust4")
 

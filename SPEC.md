@@ -715,3 +715,14 @@ policies on random missions up to 5 m/s, with the same reward (v2), iteration ru
   (a list of (y, z)) and the metrics.
 - `run_course_b.py`: `--experiment {speed,weather,preview,all} --controllers … --runs 20 --processes 9
   --plot-only`. The PPO entries use the `_fast` models (10.6).
+
+### 10.8 Clarifications (from the course B test-writer; no tolerance changed)
+
+- The replanner starts with wall 0 active. The first `tick` is not a change of wall and does not re-plan. Each wall's
+  first real sighting always re-plans, even after a switch already re-planned towards that wall's nominal centre.
+- `place_openings`, `MultiStereoSensor`, `MultiWallReplanner` and `sample_openings` live in `drone.perception`.
+  `openings[i]` belongs to wall i+1, and its `x` is that wall's x (`sample_openings` returns x = 4, 8, 12).
+- `set_state(p)` places the centre of mass. The 2 s climb is a `MinJerk` from 0.3 to 1.2 m. "Speed" means |v|, with
+  v = (V, 0, 0) in the cruise.
+- `results/course_b_speed.json` holds all six controllers with 20 rows per speed.
+- `MultiStereoSensor.step` returns 0-based wall indices in ascending order.

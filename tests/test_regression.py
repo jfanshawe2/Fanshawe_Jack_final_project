@@ -198,7 +198,9 @@ def test_stage4b_yaw_weight_reaches_reward():
         assert abs(r - expected) < 1e-3, (w, r)
     env = train_ppo.make_env(0, 0, yaw_weight=1.0)()
     assert env.yaw_weight == 1.0
-    assert train_ppo.make_env.__defaults__[-1] == W_YAW
+    import inspect
+    # by name, not position (adding max_speed after yaw_weight broke a positional check; DEV_LOG stage 6)
+    assert inspect.signature(train_ppo.make_env).parameters["yaw_weight"].default == W_YAW
 
 
 def test_stage5_moved_wall_is_solid():
@@ -236,3 +238,25 @@ def test_stage5_run_restores_controller_mission():
     ctrl = MPPIController(params_from_model(m), mission, n_samples=64)
     run(ctrl, mission, model=m, perception=(perfect(8), Opening(0.3, 1.2)), duration=0.2)
     assert ctrl.mission is mission
+
+
+def test_stage6_walls_passed_definition():
+    """Stage 6 review item 1: walls_passed (SPEC 10.7) counts walls whose x the centre of mass crossed before the
+    first wall contact, including a wall clipped just after the centre crossed it. Synthetic log, exact."""
+    import numpy as np
+
+    from drone.perception import sample_openings
+    from drone.sim import Log, metrics
+
+    x = np.linspace(0, 15, 1501)
+    n = len(x)
+    p = np.column_stack([x, np.zeros(n), np.full(n, 1.2)])
+    walls = np.zeros(n, int)
+    log = Log(t=x / 3.0, p=p, v=np.zeros((n, 3)), rpy=np.zeros((n, 3)), p_ref=p.copy(), T=np.zeros((n, 4)),
+              tilt_deg=np.zeros(n), wall_contacts=walls, ground_contacts=np.zeros(n, int), phase=["cruise"] * n)
+    ops = sample_openings(0)
+    assert metrics(log, ops)["walls_passed"] == 3
+    walls[int(np.argmax(x >= 12.156))] = 1          # clipped wall 3 just after the centre crossed x = 12
+    assert metrics(log, ops)["walls_passed"] == 3 and not metrics(log, ops)["success"]
+    walls[int(np.argmax(x >= 7.7))] = 1             # hit on the approach to wall 2
+    assert metrics(log, ops)["walls_passed"] == 1
