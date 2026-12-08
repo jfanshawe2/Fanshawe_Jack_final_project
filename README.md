@@ -25,6 +25,7 @@ python train_ppo.py             # train the PPO policy (~15 min, 8 parallel envi
 python eval_ppo.py models/ppo_one_drone.zip   # judge a policy on random missions only: success, heading, RMS (SPEC 7.6)
 python run_faults.py            # make the drone wrong: every fault x controller -> results/fault_*.png, breaking_points.md
 pytest -q                       # the oracle tests
+# results summary: RESULTS.md
 ```
 
 ## The course
