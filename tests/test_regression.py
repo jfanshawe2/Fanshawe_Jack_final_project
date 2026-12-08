@@ -199,3 +199,40 @@ def test_stage4b_yaw_weight_reaches_reward():
     env = train_ppo.make_env(0, 0, yaw_weight=1.0)()
     assert env.yaw_weight == 1.0
     assert train_ppo.make_env.__defaults__[-1] == W_YAW
+
+
+def test_stage5_moved_wall_is_solid():
+    """DEV_LOG F11: after place_opening the walls must collide where they now are, not where they were compiled.
+    Blind (perfect(0)) with the opening moved to y = 0.45: the drone flies the nominal path at y = 0 and must hit
+    the moved right-hand wall (its inner face is at y = 0.05, inside the drone's 0.31 m half-span)."""
+    import numpy as np
+
+    from drone.controllers.geometric import GeometricController
+    from drone.model import build_model, params_from_model
+    from drone.perception import Opening, perfect
+    from drone.sim import metrics, run
+    from drone.trajectory import course_mission
+
+    m = build_model("course")
+    opening = Opening(0.45, 1.2)
+    log = run(GeometricController(params_from_model(m)), course_mission(), model=m,
+              perception=(perfect(0), opening))
+    met = metrics(log, opening)
+    assert met["wall_contacts"] > 0 and not met["success"], met
+    assert np.all(log.p[:, 0] < 3.6 + 0.5), "drone passed through the moved wall"
+
+
+def test_stage5_run_restores_controller_mission():
+    """Stage 5 review minor bug 1: run(perception=...) swaps MPPI's mission for the re-planned one; it must put the
+    original back, so a reused controller does not keep a stale plan."""
+    from drone.controllers.mppi import MPPIController
+    from drone.model import build_model, params_from_model
+    from drone.perception import Opening, perfect
+    from drone.sim import run
+    from drone.trajectory import course_mission
+
+    m = build_model("course")
+    mission = course_mission()
+    ctrl = MPPIController(params_from_model(m), mission, n_samples=64)
+    run(ctrl, mission, model=m, perception=(perfect(8), Opening(0.3, 1.2)), duration=0.2)
+    assert ctrl.mission is mission

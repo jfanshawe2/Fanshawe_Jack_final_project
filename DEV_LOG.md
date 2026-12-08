@@ -524,3 +524,44 @@ separate agent from the SPEC.
 - **Root cause:** (2). Chained minimum-duration quintic re-plans that inherit rate and acceleration are unstable,
   and nothing guards against a wild estimate. E1 (perfect sensor) has a single re-plan per run and is unaffected.
 - **Status:** the fix changes SPEC 9.2/9.4 after results, so it needs student approval. E2 results are not reported.
+- **Decision:** the student said "make the best senior robotics fix there". SPEC 9.10 (v2) was written and committed
+  before the re-run.
+  - **Estimator:** a static-target information filter. Frame covariances come from the *measured* pixels (stereo
+    Jacobian), with a range gate, a χ² 3σ outlier gate, and re-initialisation after 3 consecutive rejections.
+  - **Planner:** feasibility (duration ≥ the minimum-jerk time for a_max = 5 m/s²), re-plans only for changes over
+    1 cm and at least 0.1 s apart, commitment in the last 0.3 s, and a target clamp to the wall's extent.
+- **Fix check:** the four failing weather runs (smoke and night_lit, seeds 2 and 14, geometric) all succeed, with
+  max |y_ref| 0.24–0.33 m against openings at −0.24 and 0.33 m.
+- **Tests:** the test-writer added W13–W18 and updated the two v1-specific tests. One interface gap came up: v2's
+  `step` no longer called `measure`, so tests could not inject frames. Fixed by routing every frame through `measure`
+  and recovering the pixels from the measured frame; SPEC 9.10 clarification. Result: 48 passed (W11, W12, W18
+  run separately).
+- **v1 E1 results (kept for the record; superseded because the feasibility limit can change perfect-sensor runs):**
+  needed preview geometric 1.5 m, LQR 1.5 m, MPPI 2 m, PPO one drone 1.5 m, PPO many drones 2 m, PPO memory 2 m.
+  The raw data is in the scratchpad (`preview_v1.json`, `weather_v1.json`) and not reported.
+
+### Stage 5 review (fresh agent): no correctness bugs; claims reworded
+
+- **Verified:**
+  - Collisions with the moved walls match a freshly compiled `MjSpec` model: 0 mismatches over 24,000 poses and 4
+    openings.
+  - The back-projection, stereo Jacobian, quintic, information filter, gates, commit and clamp match SPEC 9.10.
+  - No hidden-information leaks: the true opening reaches the planner only through the sensor.
+  - W9 holds, and 8 re-run cells are bit-identical to the JSON files.
+  - SPEC 9.10 was committed before the code change and the results.
+- **Corrected before reporting:**
+  - The off-centre table had compared hypot(miss_y, miss_z) with a 9 cm clearance. That clearance applies sideways
+    only; vertical clearance is about 35 cm when level. The table now shows |miss_y|.
+  - The "needed preview" rule is labelled as chosen after the results, and the "every run succeeds" distance and the
+    full success counts are reported. The PPO one-drone figure is a knife edge (exactly 10/20 at 1.5 m).
+  - E2 is worded as "consistent with E1", not "explained by it": ppo_many was 15/20 at 2 m, and 2.5 m was not tested.
+- **Mechanisms (review evidence, added to RESULTS.md):**
+  - At D ≤ 0.75 m the re-planned reference itself misses on 3 of 20 seeds (the a_max limit stretches the swerve past
+    the wall). That explains LQR's v1 → v2 change.
+  - Geometric loses heading under rotor saturation (up to 107°) where LQR holds about 2°; the mixer has no axis
+    priority.
+  - MPPI under-tilts (5–8° against 19–28°) because of its stage 2 tuning.
+- **Fixed:** `run` restores `controller.mission` after a perception run (regression test). The v1 raw data was moved
+  into `results/stage5_v1/`.
+- **Disclosed:** perfect self-localisation; the sensor uses the true state; T_a assumes a start from rest (a mid-flight
+  re-plan can exceed a_max; W18 bounds it at 3·a_max); `n_rejected` includes the frame the filter re-initialises from.

@@ -7,7 +7,7 @@ and turn each fault up until the controller fails.
 - **Breaking point** = the first fault level where fewer than half of the 10 seeded runs succeed. **Higher is better.**
 - **Success** = no crash, no wall contact, and the drone stays within 1 m of the path.
 - Every controller keeps the nominal model; only the simulated drone changes (SPEC 8.1).
-- Results as of commit `7a2a580` (stage 4b). Raw data: `results/faults.json`. Plots: `results/fault_*.png`.
+- Fault results as of commit `7a2a580` (stage 4b); stage 5 section below. Raw data: `results/faults.json`. Plots: `results/fault_*.png`.
 
 ## Breaking points (current)
 
@@ -69,3 +69,65 @@ The old version is kept in `results/breaking_points_no_yaw.md` and `models/no_ya
 - **The breaking-point rule hides partial results.** For example, many-drones PPO succeeds 9/10 at 3 m/s wind and
   2/10 at 4 m/s. See the success curves in `results/fault_*.png`.
 - **One fault at a time**, wind from +y only.
+
+## How far ahead it must see, and weather (stage 5)
+
+Each run hides the opening somewhere new (up to ±0.5 m sideways, ±0.2 m in height). The drone only learns where it
+is once a simulated stereo camera (RealSense-like) sees it, within a sight distance D. A shared re-planner then bends
+every controller's path towards the estimate. Swerves are limited to 5 m/s² of sideways acceleration. 20 runs per
+level. Full tables: `results/preview_weather.md`; plots: `results/preview.png` and `results/weather.png`.
+
+### E1: sight distance with a perfect sensor (lower is better)
+
+| Controller | Needed* | Warning at the wall | Every run succeeds from |
+|---|---|---|---|
+| LQR | 1 m | 0.72 s | 1.5 m |
+| Geometric | 1.5 m | 1.09 s | 1.5 m |
+| PPO one drone | 1.5 m (exactly 10/20) | 1.09 s | 2 m |
+| MPPI | 2 m | 1.45 s | 2 m |
+| PPO many drones | 2 m | 1.45 s | 3 m |
+| PPO memory | 2 m | 1.45 s | 3 m |
+
+\*Shortest distance from which at least half the runs succeed at every longer distance. I chose this rule after
+seeing the results (like the stage 4 breaking point), so read it alongside the full success counts in
+`results/preview_weather.md`.
+
+- **Below about 1 m the planner, not the controller, sets the limit.** With the 5 m/s² swerve limit, the reference
+  path itself misses the opening on 3 of 20 seeds at 0.75 m. At 1 m it never does. So E1 depends on that limit;
+  under the first planner version, LQR needed 1.5 m.
+- **LQR beats geometric here, despite matched bandwidth.** In late, hard swerves the rotors hit their limits, and
+  the geometric controller lets the heading drift (up to 107° on one seed) while LQR holds it within about 2°. The
+  mixer clips each rotor with no axis priority. Many of LQR's 1 m successes are marginal (8 of 16 miss by more than
+  6 cm on one axis).
+- **MPPI's look-ahead does not help.** The re-planned path only exists after the sighting, so planning ahead adds
+  nothing. MPPI also tilts less (5–8° against geometric's 19–28°) and lags 16–27 cm sideways. This is a result of its
+  tuning, not something inherent to MPPI.
+- **Robustness to faults and agility trade off.** The two most fault-tolerant controllers (MPPI, PPO memory) need the
+  most warning for a sudden swerve.
+
+### E2: weather (camera noise, dropped frames, delay and range from `docs/weather_sensing_research.md`)
+
+All six controllers succeed in all 20 runs at every level (clear, rain, fog, dense fog, smoke, night with onboard
+light). This is consistent with E1: even smoke leaves 2.5 m of sight (about 1.8 s of warning), above every
+controller's "needed" distance. Weather shows up in how far off-centre each controller passes sideways (about 9 cm
+of clearance per side):
+
+| Controller | Worst sideways miss, clear | Worst sideways miss, smoke |
+|---|---|---|
+| Geometric | 0.1 cm | 1.2 cm |
+| LQR | 0.1 cm | 0.9 cm |
+| PPO one drone | 1.0 cm | 2.7 cm |
+| PPO many drones | 2.5 cm | 4.5 cm |
+| MPPI | 2.4 cm | 5.8 cm |
+| PPO memory | 0.8 cm | 5.8 cm |
+
+Part of each miss is the controller's own bias, present in clear weather. Geometric isolates the estimator best:
+0.1 cm in clear, 1.2 cm in smoke.
+
+**Bottom line:** at these speeds, realistic weather does not remove enough sight to matter; sensor noise and each
+controller's precision do. A faster course would be needed to make weather decisive.
+
+**Simplifications (disclosed):**
+- The camera looks straight ahead and ignores tilt and field of view.
+- The sensor knows the drone's true position (perfect self-localisation).
+- One shared planner for all controllers.

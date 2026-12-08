@@ -54,3 +54,28 @@ def wilson(k, n, z=1.96):
     c = (p + z**2 / (2 * n)) / d
     h = z * np.sqrt(p * (1 - p) / n + z**2 / (4 * n**2)) / d
     return max(0.0, c - h), min(1.0, c + h)
+
+
+def _one_preview(args):
+    make_controller, label, spec, seed = args
+    from .perception import sample_opening
+    model = build_model("course")
+    params = params_from_model(model)
+    mission = course_mission()
+    opening = sample_opening(seed)
+    log = run(make_controller(params, mission, seed), mission, model=model, perception=(spec, opening), seed=seed)
+    m = metrics(log, opening)
+    m.pop("rms_by_phase", None)
+    return {"label": label, "seed": int(seed), "y_o": opening.y, "z_o": opening.z, **m}
+
+
+def run_preview_sweep(make_controller, specs, n_runs, processes=1):
+    """Fly n_runs runs per sensor spec (run i: opening sample_opening(i), seed i, exact course start; SPEC 9.8).
+
+    `specs` maps a label to a SensorSpec. Returns one dict per run with label, seed, y_o, z_o and the metrics.
+    """
+    jobs = [(make_controller, label, spec, s) for label, spec in specs.items() for s in range(n_runs)]
+    if processes <= 1:
+        return [_one_preview(j) for j in jobs]
+    with ProcessPoolExecutor(max_workers=processes) as ex:
+        return list(ex.map(_one_preview, jobs))

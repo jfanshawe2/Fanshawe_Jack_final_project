@@ -24,6 +24,7 @@ python run_course.py --video    # also results/<controller>.mp4
 python train_ppo.py             # train the PPO policy (~15 min, 8 parallel environments)
 python eval_ppo.py models/ppo_one_drone.zip   # judge a policy on random missions only: success, heading, RMS (SPEC 7.6)
 python run_faults.py            # make the drone wrong: every fault x controller -> results/fault_*.png, breaking_points.md
+python run_preview.py           # how far ahead must it see? hidden opening, preview distance + weather -> results/preview*.png
 pytest -q                       # the oracle tests
 # results summary: RESULTS.md
 ```
@@ -53,6 +54,8 @@ models/                         trained policies (one drone, many drones, memory
 drone/faults.py                 the five faults (payload, motor loss, motor lag, sensor delay, wind)
 drone/sweep.py                  seeded fault sweeps and breaking points
 run_faults.py                   run every controller through every fault level and plot
+drone/perception.py             hidden opening, stereo sensor + filter, shared re-planner (stage 5)
+run_preview.py                  preview-distance and weather experiments
 drone/sim.py       run a controller through a mission, log and score it
 run_course.py      fly the course, print scores, save plots and videos
 tests/             oracle tests, written from SPEC.md by a separate agent

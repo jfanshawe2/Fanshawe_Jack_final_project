@@ -569,3 +569,19 @@ numbers are kept in DEV_LOG.
 | W16 | Feasibility: a single re-plan from rest whose acceleration bound is binding has max abs(ö) ≤ a_max over its duration (sampled every 1 ms) | ≤ 5 m/s² + 1e-6 | definition of T_a |
 | W17 | Commit and rate limit: an update with < 0.3 s to the deadline, or < 0.1 s after the last re-plan, or a change ≤ 1 cm, returns False; the first update always re-plans | exact | definition |
 | W18 | Stability: every E2 level, 20 seeds, geometric controller: the reference offset stays within the clamp, and the reference acceleration offset stays within 3·a_max | as stated | v1 reached 15 m; with feasibility, commit and clamp it must stay bounded |
+
+Clarifications for 9.10 (from the test-writer; no tolerance changed):
+- `StereoSensor.step` takes each frame from `self.measure(rel)`, so tests may substitute it. The frame covariance is
+  computed from the measured frame's pixels, recovered as u = f·ŷ/x̂, v = f·ẑ/x̂, d = f·b/x̂.
+  `frame_covariance(u, v, d, sigma_d)` is public. `StereoSensor.P` is the filter covariance (None before the first
+  accepted frame).
+- Once the current deadline has passed the plan is committed: no further re-plans. This supersedes 9.9's "an estimate
+  arriving after t_d still re-plans".
+- W14: the 3rd consecutive rejected frame is the one the filter re-initialises from. It is counted in `n_rejected`,
+  and the re-initialised estimate equals that frame to 1e-12 m. "Displaced laterally" means along world +y.
+- The 1 cm rule compares the raw 3D estimate with the one used by the latest re-plan, before clamping. Δo in T_a is
+  the clamped target minus the current offset (2D norm). In W16, abs(ö) means the norm of (ö_y, ö_z).
+- The range gate applies to every sensor; with σ_d = 0 it never triggers. The first update re-plans even with zero
+  change.
+- W18 uses the 2 ms second difference of the logged offset as the reference acceleration, with 1e-12 m round-off on
+  the clamp bound.

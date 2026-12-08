@@ -8,6 +8,7 @@ import numpy as np
 from .controllers.lqr import rpy_from_R
 from .faults import FaultRuntime, Faults, apply_static, capture_nominal
 from .mixer import thrusts_from_wrench
+from .perception import WALL_X, ReplannedMission, StereoSensor, place_opening
 from .model import BODY, build_model, params_from_model
 from .state import get_state, set_state
 from .trajectory import Mission, Ref
@@ -41,17 +42,19 @@ def _contact_counts(model, data, drone_geoms, wall_geoms, floor_geoms):
 
 
 def run(controller, mission=None, model=None, p0=None, duration=None, motors_off=False, scene="course",
-        callback=None, faults=None, seed=0):
+        callback=None, faults=None, seed=0, perception=None):
     """Fly `controller` along `mission` (or hold p0 if mission is None) and return a Log.
 
     With motors_off every rotor is commanded 0 N (used for the free-fall oracle). `callback(model, data)`,
     if given, is called after every step (used to render video frames). `faults` (drone.faults.Faults) change the
     true drone only: the mixer keeps the nominal params, like the controller (SPEC 8.1). `seed` seeds the gusts.
+    `perception=(SensorSpec, Opening)` hides the opening at that position and lets the controllers learn it only
+    through a stereo sensor and the shared re-planner (SPEC 9); `seed` then also seeds the sensor noise.
     """
     model = build_model(scene) if model is None else model
     params = params_from_model(model)  # nominal: what the controller and its mixer believe
     faults = Faults() if faults is None else faults
-    if faults.any():
+    if faults.any() or perception is not None:
         model = copy.deepcopy(model)  # never change the caller's model
     data = mujoco.MjData(model)
     if faults.any():
@@ -61,6 +64,15 @@ def run(controller, mission=None, model=None, p0=None, duration=None, motors_off
         start = np.asarray(p0 if p0 is not None else (0, 0, 1.0), float)
         mission = Mission([(start, duration or 1.0)])
     start = np.asarray(p0, float) if p0 is not None else mission.sample(0.0).p
+    sensor = None
+    if perception is not None:
+        spec, opening = perception
+        place_opening(model, opening)
+        mission = ReplannedMission(mission)
+        sensor = StereoSensor(spec, opening, seed, model.opt.timestep)
+        if hasattr(controller, "mission"):
+            base_mission = controller.mission  # restored at the end so a reused controller is not left stale
+            controller.mission = mission  # MPPI looks ahead along the re-planned path, not the base one
     set_state(model, data, start)
     if hasattr(controller, "reset"):
         controller.reset()  # stateful controllers (MPPI) start each flight fresh (stage 2 review R2)
@@ -73,13 +85,15 @@ def run(controller, mission=None, model=None, p0=None, duration=None, motors_off
     floor_geoms = {i for i in range(model.ngeom) if model.geom(i).name == "floor"}
 
     rec = {k: [] for k in ("t", "p", "v", "rpy", "p_ref", "T", "tilt", "wall", "ground", "phase")}
-    for _ in range(n):
+    for k in range(n):
         # mj_step1 recomputes kinematics and contacts for the current qpos/qvel, so the controller sees the state at
         # time t, not the one from before the previous integration (review finding B1); mj_step2 then integrates.
         mujoco.mj_step1(model, data)
         t = data.time
         s = get_state(model, data)
         seen = rt.observe(s)  # sensor delay: the controller sees an older state; the log keeps the true one
+        if sensor is not None and sensor.step(k, s.p):
+            mission.update(t, sensor.estimate)
         ref = mission.sample(t)
         if motors_off:
             T = np.zeros(4)
@@ -96,13 +110,19 @@ def run(controller, mission=None, model=None, p0=None, duration=None, motors_off
         mujoco.mj_step2(model, data)
         if callback is not None:
             callback(model, data)
+    if sensor is not None and hasattr(controller, "mission"):
+        controller.mission = base_mission
     a = {k: np.array(v) for k, v in rec.items() if k != "phase"}
     return Log(t=a["t"], p=a["p"], v=a["v"], rpy=a["rpy"], p_ref=a["p_ref"], T=a["T"], tilt_deg=a["tilt"],
                wall_contacts=a["wall"], ground_contacts=a["ground"], phase=rec["phase"])
 
 
-def metrics(log):
-    """Score a run: tracking error [m], tilt [deg], contacts, and the proposal's success rule."""
+def metrics(log, opening=None):
+    """Score a run: tracking error [m], tilt [deg], contacts, and the proposal's success rule.
+
+    With an `opening` (SPEC 9), also the miss at the wall: drone y - y_o and z - z_o at the first step with x >= 3.6
+    (NaN if it never gets there).
+    """
     err = np.linalg.norm(log.p - log.p_ref, axis=1)
     per_phase = {}
     for name in dict.fromkeys(log.phase):
@@ -118,6 +138,10 @@ def metrics(log):
         "ground_contacts": int(log.ground_contacts[int(np.argmax(log.ground_contacts == 0)):].sum()),
         "rms_by_phase": per_phase,
     }
+    if opening is not None:
+        past = np.flatnonzero(log.p[:, 0] >= WALL_X)
+        out["miss_y"] = float(log.p[past[0], 1] - opening.y) if past.size else float("nan")
+        out["miss_z"] = float(log.p[past[0], 2] - opening.z) if past.size else float("nan")
     out["success"] = bool(out["wall_contacts"] == 0 and out["ground_contacts"] == 0
                           and out["max_error"] < 1.0 and out["max_tilt_deg"] < 90.0)
     return out
