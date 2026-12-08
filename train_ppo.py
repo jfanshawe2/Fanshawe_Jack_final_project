@@ -20,9 +20,9 @@ from drone.rl_env import W_YAW, DroneTrackEnv
 ROOT = Path(__file__).resolve().parent
 
 
-def make_env(rank, seed, randomize=False, history=1, yaw_weight=W_YAW):
+def make_env(rank, seed, randomize=False, history=1, yaw_weight=W_YAW, max_speed=2.5):
     def _init():
-        env = DroneTrackEnv(randomize=randomize, history=history, yaw_weight=yaw_weight)
+        env = DroneTrackEnv(randomize=randomize, history=history, yaw_weight=yaw_weight, max_speed=max_speed)
         env.reset(seed=seed * 1000 + rank)
         return env
     return _init
@@ -54,13 +54,14 @@ def main():
     ap.add_argument("--lr", type=float, default=3e-4)
     ap.add_argument("--batch", type=int, default=2048)
     ap.add_argument("--epochs", type=int, default=10)
+    ap.add_argument("--max-speed", type=float, default=2.5, help="training mission speed cap (SPEC 10.6)")
     ap.add_argument("--yaw-weight", type=float, default=W_YAW, help="heading reward weight w_psi (SPEC 7.6)")
     args = ap.parse_args()
     torch.set_num_threads(1)
     # training logs are written continuously, so they live outside OneDrive (it timed out mid-training, DEV_LOG F6)
     log_dir = Path.home() / ".cache" / "fanshawe_final" / args.logs
     log_dir.mkdir(parents=True, exist_ok=True)
-    venv = VecMonitor(SubprocVecEnv([make_env(i, args.seed, args.randomize, args.history, args.yaw_weight) for i in range(args.envs)]),
+    venv = VecMonitor(SubprocVecEnv([make_env(i, args.seed, args.randomize, args.history, args.yaw_weight, args.max_speed) for i in range(args.envs)]),
                       str(log_dir / "monitor"))
     model = PPO("MlpPolicy", venv, n_steps=1024, batch_size=args.batch, n_epochs=args.epochs, learning_rate=args.lr,
                 gamma=0.99,

@@ -94,13 +94,14 @@ class DroneTrackEnv(gym.Env):
 
     metadata = {"render_modes": []}
 
-    def __init__(self, scene="empty", episode_s=8.0, randomize=False, history=1, yaw_weight=W_YAW):
+    def __init__(self, scene="empty", episode_s=8.0, randomize=False, history=1, yaw_weight=W_YAW, max_speed=2.5):
         super().__init__()
         self.model = build_model(scene)
         self.params = params_from_model(self.model)  # nominal: the policy's actions are mapped with these
         self.data = mujoco.MjData(self.model)
         self.nominal = capture_nominal(self.model)
         self.randomize, self.history = randomize, ObsHistory(history)
+        self.max_speed = max_speed  # 5.0 for the fast policies of stage 6 (SPEC 10.6); 2.5 keeps the old missions
         self.yaw_weight = yaw_weight  # w_psi; 1.0 only for many-drones attempt 4 (SPEC 7.6, DEV_LOG F10)
         self.episode_s = episode_s
         self.n_sub = int(round(POLICY_DT / self.model.opt.timestep))
@@ -116,9 +117,10 @@ class DroneTrackEnv(gym.Env):
         start = np.array([0.0, 0.0, 1.0]) + rng.uniform([-0.3, -0.3, -0.2], [0.3, 0.3, 0.2])
         segments, prev = [(start, rng.uniform(0.0, 1.0))], start
         for _ in range(int(rng.integers(2, 4))):
-            target = rng.uniform([-1.0, -1.0, 0.6], [5.0, 1.0, 1.8])
+            fast = self.max_speed > 2.5
+            target = rng.uniform([-1.0, -1.0, 0.6], [8.0 if fast else 5.0, 1.0, 1.8])
             # keep peak speed (1.875 d / T for minimum jerk) at or below 2.5 m/s
-            T = max(rng.uniform(1.5, 4.0), 1.875 * np.linalg.norm(target - prev) / 2.5)
+            T = max(rng.uniform(1.0 if fast else 1.5, 4.0), 1.875 * np.linalg.norm(target - prev) / self.max_speed)
             segments += [(target, T), (target, rng.uniform(0.0, 1.5))]
             prev = target
         return Mission(segments)

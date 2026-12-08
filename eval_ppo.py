@@ -15,9 +15,9 @@ from stable_baselines3 import PPO
 from drone.rl_env import DroneTrackEnv, heading
 
 
-def evaluate(path, history=1, randomize=False, seeds=range(1000, 1010)):
+def evaluate(path, history=1, randomize=False, seeds=range(1000, 1010), max_speed=2.5):
     model = PPO.load(str(path), device="cpu")
-    env = DroneTrackEnv(randomize=randomize, history=history)
+    env = DroneTrackEnv(randomize=randomize, history=history, max_speed=max_speed)
     wins, yaws, rms = 0, [], []
     for seed in seeds:
         obs, _ = env.reset(seed=seed)
@@ -39,9 +39,10 @@ def main():
     ap.add_argument("model")
     ap.add_argument("--history", type=int, default=1)
     ap.add_argument("--faults", action="store_true", help="also evaluate with random faults")
+    ap.add_argument("--max-speed", type=float, default=2.5, help="evaluation mission speed cap (SPEC 10.6)")
     args = ap.parse_args()
     for rnd in ([False, True] if args.faults else [False]):
-        r = evaluate(args.model, args.history, rnd)
+        r = evaluate(args.model, args.history, rnd, max_speed=args.max_speed)
         print(f"{args.model} {'random faults' if rnd else 'nominal':<13} success {r['success']}/{r['n']}  "
               f"mean |yaw| {r['mean_yaw_deg']:.1f} deg  max |yaw| {r['max_yaw_deg']:.1f} deg  "
               f"RMS error {r['rms_cm']:.1f} cm (observed)", flush=True)

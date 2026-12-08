@@ -586,11 +586,11 @@ Clarifications for 9.10 (from the test-writer; no tolerance changed):
 - W18 uses the 2 ms second difference of the logged offset as the reference acceleration, with 1e-12 m round-off on
   the clamp bound.
 
-## 10. Stage 6: a faster, harder course (DRAFT, awaiting student approval)
+## 10. Stage 6: a faster, harder course (approved by the student 2026-12-08; PPO option B)
 
 The stage 1 course has one wall, flown at about 1.4 m/s, so a 1–2 m view is enough and weather never decides the
 outcome (stage 5). Stage 6 adds a course where speed, preview and weather should matter. It reuses stage 5's
-sensor, filter and planner unchanged (SPEC 9.10). Nothing is coded until the student approves this section.
+sensor, filter and planner unchanged (SPEC 9.10). Approved as drafted; the oracles in 10.5 are now fixed.
 
 ### 10.1 Course B: three hidden openings at speed (`drone.trajectory.course_b_mission(V)`, scene `course_b`)
 
@@ -655,3 +655,26 @@ policies on random missions up to 5 m/s, with the same reward (v2), iteration ru
 | C6 | Same seed gives an identical run; different seeds give different openings | exact / not equal | seeded |
 | C7 | Stability: E4, geometric, every level, 20 seeds: the reference offset stays within the clamp, and the second-difference acceleration offset stays within 3·a_max | as stated | as W18 |
 | C8 | Sanity: for each controller, E3 success at V = 1.5 ≥ success at V = 4.5 | ≥ | faster must not be easier on average; a violation is investigated, not hidden |
+
+### 10.6 Fast PPO policies (student decision: option B, retrain up to 5 m/s)
+
+- **New models, old ones kept:** `models/ppo_one_drone_fast.zip`, `ppo_many_drones_fast.zip` and
+  `ppo_memory_fast.zip`. Course B uses these for the three PPO entries. Stages 1–5 keep their models, so their results
+  stand.
+- **Training missions:** `DroneTrackEnv(max_speed=5.0)` (default 2.5, so nothing changes for the old policies).
+  - Targets are drawn from x ∈ [−1, 8] (default [−1, 5]).
+  - Each move lasts U(1.0, 4.0) s (default U(1.5, 4.0)).
+  - A move is stretched only if its minimum-jerk peak speed would exceed max_speed.
+  - Everything else is as SPEC 7.1, 7.6 and 8.4: the same reward (heading term included) and the same faults for
+    many drones and memory.
+- **Settings:** the same as each shipped version.
+  - one drone: 4M steps, 8 environments, 128×128;
+  - many drones: attempt-4 settings (w_ψ = 1.0, lr 3e-4, 8M steps, 5 environments, 256×256);
+  - memory: lr 1e-4, batch 4096, 5 epochs, 8M steps, 5 environments, 256×256.
+- **Acceptance (fixed now; course B stays held out):** all four must hold.
+  1. On 10 fast evaluation missions (`max_speed=5`, seeds 1000–1009, nominal): at least 8/10 succeed, mean abs yaw
+     under 10°.
+  2. On the original 10 evaluation missions (max_speed 2.5): RMS no worse than the current model's + 1 cm (one drone
+     7.0, many drones 8.7, memory 9.0 cm), mean abs yaw under 10°.
+  3. The stage 1 course: P8 (one drone) or X9 (many, memory), plus P10, pass.
+  4. If a policy fails, training length or settings may change and it is retrained. Every attempt goes in DEV_LOG.
