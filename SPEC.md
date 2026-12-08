@@ -462,3 +462,38 @@ E1 and E2. The stage 4 fault sweeps are unchanged and keep that caveat.
 | W10 | Same seed gives an identical run; different seeds move the opening | exact / not equal | seeded |
 | W11 | Feasibility: perfect(8), opening drawn per seed, geometric and LQR succeed on 20/20 seeds | 20/20 | with the opening seen from the start the task must be easy, or the experiment measures the planner, not preview |
 | W12 | Plain-language sanity: E1 success at D = 8 is at least E1 success at D = 0 for every controller | ≥ | more preview must not hurt on average; a violation is investigated, not hidden |
+
+### 9.8 Interfaces (added before code so tests can be written; no behaviour or tolerance change)
+
+`drone/perception.py`:
+- `WALL_X = 3.6`, `HALF = 0.4` (opening half-size), `NOMINAL_Z = 1.2`, `F_PX = 337.0`, `BASELINE = 0.05`,
+  `FRAME_STEPS = 17`.
+- `Opening(y, z)`: a frozen dataclass; `.centre` → `np.array([3.6, y, z])`. `sample_opening(seed)` →
+  `Opening` drawn with `np.random.default_rng(seed)`: first y, then z, as in 9.1.
+- `place_opening(model, opening)`: edits the geoms `wall_bottom`, `wall_top`, `wall_left`, `wall_right` of a
+  course-scene `MjModel` in place (`geom_pos`, `geom_size`, `geom_rbound`).
+- `SensorSpec(D, sigma_d=0.0, p_drop=0.0, latency=0.0)`: a frozen dataclass (m, px, probability, s).
+  `perfect(D)` → `SensorSpec(D)`. `WEATHER`: dict from level name to `SensorSpec`, as in 9.3.
+- `StereoSensor(spec, opening, seed=0, dt=0.002)`:
+  - `.step(k, p)`: call once per simulation step with step index k (0, 1, 2, …) and the true drone position p.
+    A frame is captured when k % 17 == 0 and the opening is in range. Returns True if the estimate changed this step.
+  - `.estimate`: world-frame estimated centre (3,) or None.
+  - `.n_frames`: in-range frames captured. `.n_dropped`: frames lost to dropout.
+  - `.measure(rel)`: one noisy relative measurement (x̂, ŷ, ẑ) of a relative position `rel` (3,), or None if
+    d̂ ≤ 0. Used by W4 directly.
+- `ReplannedMission(base)`: wraps a `Mission` (normally `course_mission()`); it has `sample(t)`, `phase(t)` and
+  `total_time` like `Mission`.
+  - `.update(t, estimate)` re-plans from time t to the estimated centre (3,) as in 9.4. Returns True if it re-planned.
+  - `.replan_times` (list), `.deadline` (t_d of the latest re-plan, or None), `.target` (2,) offset (o_y, o_z).
+- `drone.sim.run(..., perception=None)`: `perception=(spec, opening)` turns stage 5 on. The run deep-copies the
+  model, places the opening, wraps the mission in `ReplannedMission`, and creates `StereoSensor(spec, opening,
+  seed)`, using the run's `seed`. Each step it calls `sensor.step(k, true p)` before the controller, and on a change
+  `mission.update(t, sensor.estimate)`. The controller receives that mission's reference. MPPI is built by the caller
+  with the base mission, so `run` also sets `controller.mission` to the wrapped mission when the controller has that
+  attribute.
+- `drone.sim.metrics(log, opening=None)`: with an opening, adds `miss_y` and `miss_z` (m). These are the drone's
+  y − y_o and z − z_o at the first step where x ≥ 3.6, or NaN if it never gets there.
+- `drone.sweep.run_preview_sweep(make_controller, specs, n_runs, processes=1)`: `specs` is a dict from label to
+  `SensorSpec`. Run i uses `sample_opening(i)` and seed i, from the exact course start (no start offset). Returns one
+  dict per run: `label`, `seed`, `y_o`, `z_o`, plus the `metrics` keys.
+- `run_preview.py`: CLI `--experiment {preview,weather,both} --controllers … --runs 20 --processes 9 --plot-only`.
