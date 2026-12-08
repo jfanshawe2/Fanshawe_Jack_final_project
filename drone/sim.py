@@ -1,0 +1,110 @@
+"""Run a controller through a mission in MuJoCo, log it, and score it (SPEC section 2)."""
+from dataclasses import dataclass, field
+
+import mujoco
+import numpy as np
+
+from .controllers.lqr import rpy_from_R
+from .mixer import thrusts_from_wrench
+from .model import BODY, build_model, params_from_model
+from .state import get_state, set_state
+from .trajectory import Mission, Ref
+
+
+@dataclass
+class Log:
+    """Per-step record of a run (arrays indexed by step)."""
+
+    t: np.ndarray
+    p: np.ndarray
+    v: np.ndarray
+    rpy: np.ndarray
+    p_ref: np.ndarray
+    T: np.ndarray
+    tilt_deg: np.ndarray
+    wall_contacts: np.ndarray
+    ground_contacts: np.ndarray
+    phase: list = field(default_factory=list)
+
+
+def _contact_counts(model, data, drone_geoms, wall_geoms, floor_geoms):
+    wall = ground = 0
+    for c in data.contact[:data.ncon]:
+        g1, g2 = c.geom1, c.geom2
+        if g1 in drone_geoms or g2 in drone_geoms:
+            other = g2 if g1 in drone_geoms else g1
+            wall += other in wall_geoms
+            ground += other in floor_geoms
+    return wall, ground
+
+
+def run(controller, mission=None, model=None, p0=None, duration=None, motors_off=False, scene="course",
+        callback=None):
+    """Fly `controller` along `mission` (or hold p0 if mission is None) and return a Log.
+
+    With motors_off every rotor is commanded 0 N (used for the free-fall oracle). `callback(model, data)`,
+    if given, is called after every step (used to render video frames).
+    """
+    model = build_model(scene) if model is None else model
+    params = params_from_model(model)
+    data = mujoco.MjData(model)
+    if mission is None:
+        start = np.asarray(p0 if p0 is not None else (0, 0, 1.0), float)
+        mission = Mission([(start, duration or 1.0)])
+    start = np.asarray(p0, float) if p0 is not None else mission.sample(0.0).p
+    set_state(model, data, start)
+    duration = mission.total_time if duration is None else duration
+    n = int(round(duration / model.opt.timestep)) + 1
+
+    bid = model.body(BODY).id
+    drone_geoms = set(np.flatnonzero(model.geom_bodyid == bid).tolist())
+    wall_geoms = {i for i in range(model.ngeom) if (model.geom(i).name or "").startswith("wall")}
+    floor_geoms = {i for i in range(model.ngeom) if model.geom(i).name == "floor"}
+
+    rec = {k: [] for k in ("t", "p", "v", "rpy", "p_ref", "T", "tilt", "wall", "ground", "phase")}
+    for _ in range(n):
+        # mj_step1 recomputes kinematics and contacts for the current qpos/qvel, so the controller sees the state at
+        # time t, not the one from before the previous integration (review finding B1); mj_step2 then integrates.
+        mujoco.mj_step1(model, data)
+        t = data.time
+        s = get_state(model, data)
+        ref = mission.sample(t)
+        if motors_off:
+            T = np.zeros(4)
+        else:
+            f, M = controller.compute(s, ref)
+            T = thrusts_from_wrench(params, f, M)
+        wall, ground = _contact_counts(model, data, drone_geoms, wall_geoms, floor_geoms)
+        rec["t"].append(t); rec["p"].append(s.p); rec["v"].append(s.v); rec["rpy"].append(rpy_from_R(s.R))
+        rec["p_ref"].append(ref.p); rec["T"].append(T)
+        rec["tilt"].append(np.degrees(np.arccos(np.clip(s.R[2, 2], -1, 1))))
+        rec["wall"].append(wall); rec["ground"].append(ground); rec["phase"].append(mission.phase(t))
+        data.ctrl[:] = T
+        mujoco.mj_step2(model, data)
+        if callback is not None:
+            callback(model, data)
+    a = {k: np.array(v) for k, v in rec.items() if k != "phase"}
+    return Log(t=a["t"], p=a["p"], v=a["v"], rpy=a["rpy"], p_ref=a["p_ref"], T=a["T"], tilt_deg=a["tilt"],
+               wall_contacts=a["wall"], ground_contacts=a["ground"], phase=rec["phase"])
+
+
+def metrics(log):
+    """Score a run: tracking error [m], tilt [deg], contacts, and the proposal's success rule."""
+    err = np.linalg.norm(log.p - log.p_ref, axis=1)
+    per_phase = {}
+    for name in dict.fromkeys(log.phase):
+        mask = np.array([ph == name for ph in log.phase])
+        per_phase[name] = float(np.sqrt(np.mean(err[mask] ** 2)))
+    out = {
+        "rms_error": float(np.sqrt(np.mean(err ** 2))),
+        "max_error": float(err.max()),
+        "final_error": float(err[-1]),
+        "max_tilt_deg": float(log.tilt_deg.max()),
+        "wall_contacts": int(log.wall_contacts.sum()),
+        # ground contact only counts after take-off: from the first step with no ground contact (review finding R3)
+        "ground_contacts": int(log.ground_contacts[int(np.argmax(log.ground_contacts == 0)):].sum()),
+        "rms_by_phase": per_phase,
+    }
+    out["success"] = bool(out["wall_contacts"] == 0 and out["ground_contacts"] == 0
+                          and out["max_error"] < 1.0 and out["max_tilt_deg"] < 90.0)
+    return out

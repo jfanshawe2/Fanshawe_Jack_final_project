@@ -1,0 +1,17 @@
+<mujoco model="empty scene">
+  <include file="skydio_x2/x2.xml"/>
+  <compiler texturedir="skydio_x2/assets" meshdir="skydio_x2/assets"/>
+  <visual>
+    <global offwidth="1280" offheight="720"/>
+    <headlight diffuse="0.6 0.6 0.6" ambient="0.35 0.35 0.38" specular="0.1 0.1 0.1"/>
+  </visual>
+  <asset>
+    <texture type="skybox" builtin="gradient" rgb1="0.62 0.76 0.92" rgb2="0.95 0.97 1.0" width="512" height="512"/>
+    <texture name="grid" type="2d" builtin="checker" rgb1="0.80 0.83 0.86" rgb2="0.72 0.75 0.79" width="512" height="512" mark="edge" markrgb="0.66 0.69 0.73"/>
+    <material name="floor" texture="grid" texrepeat="12 12"/>
+  </asset>
+  <worldbody>
+    <light pos="1 -3 6" dir="-0.1 0.4 -1" directional="true" diffuse="0.7 0.7 0.68" castshadow="true"/>
+    <geom name="floor" type="plane" size="30 30 0.1" material="floor"/>
+  </worldbody>
+</mujoco>

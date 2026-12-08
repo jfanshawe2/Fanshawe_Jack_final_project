@@ -1,0 +1,110 @@
+\documentclass[11pt]{article}
+% Word defaults: 1 inch margins, Calibri 11 pt (Carlito is Calibri's metric-compatible twin).
+\usepackage[letterpaper,margin=1in]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage[sfdefault,lf]{carlito}
+\usepackage{microtype}
+\usepackage{enumitem}
+\usepackage[hidelinks]{hyperref}
+\usepackage{xurl}
+\urlstyle{same}
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{5pt}
+\setlist{nosep,leftmargin=1.2em,topsep=1pt}
+\newcommand{\head}[1]{\textbf{#1}\ }
+\pagestyle{empty}
+
+\begin{document}
+
+{\large\textbf{Final Project Proposal: When the Drone Is Wrong}}\\
+Jack Fanshawe, MECE 4990. Option 3, implementing published methods.
+
+\head{Topic:}
+I want to compare ways of controlling a drone and find out which still works when the drone isn't what the
+controller thinks it is. In MuJoCo the drone hovers, follows a path and flies through an opening in a wall in
+gusty wind, with every controller seeing a short stretch of the path ahead, as in real use.
+\begin{itemize}
+\item \emph{LQR} (Linear Quadratic Regulator): the textbook optimal hover controller, a fixed rule from the physics.
+\item \emph{Geometric controller} (Lee et al., 2010): the standard on real drones; it tilts the drone to aim its thrust.
+\item \emph{MPPI} (Model Predictive Path Integral control; Williams et al., 2017): every step it simulates
+thousands of random short futures in parallel (checked against Amdahl's law) and blends the best ones.
+\item \emph{PPO} (Proximal Policy Optimization; Schulman et al., 2017): a neural network that learns by trial
+and error (reinforcement learning, RL), rewarded for staying on path, smoothness and speed, penalised for crashing.
+\item \emph{General AI models:} Claude Fable 5.2 and GPT-6 Astra via their APIs, learning from past flights.
+\end{itemize}
+
+\head{Motivation:}
+Learned controllers have beaten champion drone pilots (Kaufmann et al., 2023), but on equal terms classical
+control is more accurate on gentle paths and learned control on aggressive ones (Kunapuli et al., 2025).
+Large-scale autonomous flight, such as delivery fleets, needs one controller that keeps working through a
+motor dropping out, worn motors and ageing parts, and different payload weights, without retraining for each
+drone. So I will also train PPO on many slightly different drones (Tobin et al., 2017) and give it its recent
+motion so it can adjust in flight (Kumar et al., 2021). With no robot training, Fable 5.2 completed 64.9\% of tasks on RoboDojo, a two-arm robot benchmark,
+against 29.8\% for GPT-6 Astra (Anthropic, 2026), but they are still weak at the fast, precise control a drone
+needs (Zhang et al., 2026).
+
+\head{Plan and checks:}
+\begin{itemize}
+\item Check the drone first: hover thrust equals its weight, motors off gives free fall, and mirrored commands
+give mirrored motion. Near hover LQR is optimal, so it is the answer key.
+\item Fix the rules before any results: the same information and score for every controller, each tuned or
+trained until it stops improving, training cost reported separately, and 10--20 runs each with error bars.
+\item A flight fails if the drone crashes into the ground or the wall, flips past 90\textdegree, or strays
+more than 1\,m from its path. I make the drone wrong in steps (heavier payload, worn or failed motor, motor
+lag, sensor delay, stronger wind), plot each controller's success rate against how wrong it is, and test them
+all in a second simulator, gym-pybullet-drones (Panerati et al., 2021).
+\item Vary how far ahead each controller can see, from almost nothing to a few seconds, and plot performance
+against it, to find what a camera must see in clear weather versus fog, rain or dark, and how each copes as
+that view shrinks or gets noisier, before adding real, less clear camera vision.
+\item The AI models fly three ways: direct motor commands with the simulation paused while they think,
+waypoints for the geometric controller, and retuning it between flights, on a fixed token budget.
+\end{itemize}
+
+\head{Agentic workflow:}
+Claude Code, with the HW7/HW8 process: a spec with every check and tolerance, reviewed by a fresh agent and
+approved by me, comes first. One agent writes the code, a separate agent writes the tests without seeing it,
+and a new agent reviews each step before it is committed. After each logical chunk, such as
+each set of simulator runs, I check the output against known results and physics and watch the videos to see
+what each controller did with its reward.
+
+\head{Why this workflow:}
+Bugs here don't crash anything: a propeller spinning the wrong way still flies, just badly, and a reward bug
+still gives a rising learning curve. Oracles worked out independently of the code catch this, and a test agent
+that never sees the code can't copy its mistakes (Lecture 6).
+
+\head{AI usage:}
+AI (Claude Code) found sources and was used to discuss which RL methods for drones apply.
+
+\newpage
+\textbf{References}\par\vspace{4pt}
+\setlength{\parskip}{6pt}
+\everypar{\hangindent=1.5em\hangafter=1}
+Anthropic. (2026, November 9). \emph{Introducing Claude Fable 5.2 and Claude Mythos 5.2}.
+\url{https://www.anthropic.com/claude-fable-and-mythos-5-2}\par
+Kaufmann, E., Bauersfeld, L., Loquercio, A., M\"uller, M., Koltun, V., \& Scaramuzza, D. (2023). Champion-level
+drone racing using deep reinforcement learning. \emph{Nature, 620}(7976), 982--987.
+\url{https://doi.org/10.1038/s41586-023-06419-4}\par
+Kumar, A., Fu, Z., Pathak, D., \& Malik, J. (2021). RMA: Rapid motor adaptation for legged robots. In
+\emph{Robotics: Science and Systems XVII}. \url{https://doi.org/10.15607/RSS.2021.XVII.011}\par
+Kunapuli, P., Welde, J., Jayaraman, D., \& Kumar, V. (2025). \emph{Leveling the playing field: Carefully
+comparing classical and learned controllers for quadrotor trajectory tracking} (arXiv:2506.17832). arXiv.
+\url{https://doi.org/10.48550/arXiv.2506.17832}\par
+Lee, T., Leok, M., \& McClamroch, N. H. (2010). Geometric tracking control of a quadrotor UAV on SE(3). In
+\emph{49th IEEE Conference on Decision and Control} (pp.\ 5420--5425). IEEE.
+\url{https://doi.org/10.1109/CDC.2010.5717652}\par
+Panerati, J., Zheng, H., Zhou, S., Xu, J., Prorok, A., \& Schoellig, A. P. (2021). Learning to fly: A gym
+environment with PyBullet physics for reinforcement learning of multi-agent quadcopter control. In
+\emph{2021 IEEE/RSJ International Conference on Intelligent Robots and Systems} (pp.\ 7512--7519). IEEE.
+\url{https://doi.org/10.1109/IROS51168.2021.9635857}\par
+Schulman, J., Wolski, F., Dhariwal, P., Radford, A., \& Klimov, O. (2017). \emph{Proximal policy optimization
+algorithms} (arXiv:1707.06347). arXiv. \url{https://doi.org/10.48550/arXiv.1707.06347}\par
+Tobin, J., Fong, R., Ray, A., Schneider, J., Zaremba, W., \& Abbeel, P. (2017). Domain randomization for
+transferring deep neural networks from simulation to the real world. In \emph{2017 IEEE/RSJ International
+Conference on Intelligent Robots and Systems} (pp.\ 23--30). IEEE. \url{https://doi.org/10.1109/IROS.2017.8202133}\par
+Williams, G., Wagener, N., Goldfain, B., Drews, P., Rehg, J. M., Boots, B., \& Theodorou, E. A. (2017).
+Information theoretic MPC for model-based reinforcement learning. In \emph{2017 IEEE International Conference
+on Robotics and Automation} (pp.\ 1714--1721). IEEE. \url{https://doi.org/10.1109/ICRA.2017.7989202}\par
+Zhang, W., Wang, K., Ouyang, Y., Huang, X., Li, L., Su, K., Jin, W., Chai, W., Liang, H., Dou, Z., Chen, Y.,
+\& Chen, T. (2026). \emph{An unexpected robot policy: Early evaluations of GPT-6 Astra on RoboDojo and beyond}
+(arXiv:2609.24170). arXiv. \url{https://doi.org/10.48550/arXiv.2609.24170}\par
+\end{document}
