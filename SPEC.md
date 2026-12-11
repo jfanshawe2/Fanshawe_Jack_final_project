@@ -726,3 +726,19 @@ policies on random missions up to 5 m/s, with the same reward (v2), iteration ru
   v = (V, 0, 0) in the cruise.
 - `results/course_b_speed.json` holds all six controllers with 20 rows per speed.
 - `MultiStereoSensor.step` returns 0-based wall indices in ascending order.
+
+### 10.9 Baseline sweeps at 1.5 m/s (student request, 2026-12-10: "sweep the rest, so that we can make the tables the same")
+
+E4 and E5 ran at 3.5 m/s, where five of the six controllers already lose runs in clear weather, so they cannot give a
+"100% success up to" level for those controllers. To match the fault table (each fault swept alone from a baseline
+where every controller is perfect), weather and sight are also swept at **V = 1.5 m/s**, the speed at which every
+controller scored 20/20 in clear weather (E3). Fixed before any results:
+
+- **E4b, weather at 1.5 m/s:** the six levels of 9.3, ordered by severity for the table: clear, fog, rain,
+  dense_fog, night_lit, smoke (by sight range 8, 6, 6, 4, 3, 2.5 m; rain after fog for its dropout and latency).
+- **E5b, sight at 1.5 m/s:** perfect(D) for D ∈ {0.5, 1, 2, 3, 4, 6, 8} m.
+- 20 seeded runs per level, all six controllers (PPO = the fast policies), same seeds and openings as E3–E5.
+- **Table rule (as for faults):** "100% success up to" = the last level at which all 20 runs succeeded, at that level
+  and every milder one; speed from E3, weather from E4b, sight from E5b. The E4/E5 runs at 3.5 m/s are kept.
+- Outputs: `results/course_b_weather_slow.json`, `results/course_b_preview_slow.json`, their plots, and
+  `results/course_b.md`.
