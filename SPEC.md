@@ -202,7 +202,7 @@ and returns (f, M) through the same rate loop. `.reset()` clears the held action
 ### 7.3 Training (`train_ppo.py`)
 
 Stable-Baselines3 PPO (Schulman et al., 2017), 8 parallel environments, MLP policy, seeded. Saves the model to
-`models/ppo_one_drone.zip` and the learning curve to `results/<model-stem>_learning_curve.png` (v1 kept as `ppo_learning_curve_no_yaw.png`).
+`models/ppo_one_drone.zip` and the learning curve to `results/<model-stem>_learning_curve.png` (v1 kept as `results/archive/ppo_learning_curve_no_yaw.png`).
 
 ### 7.4 Oracles and tolerances (fixed before training)
 
@@ -237,7 +237,7 @@ P6–P8 need `models/ppo_one_drone.zip`; if it is missing they fail with a clear
 The stage 4 review found that the v1 reward has no heading term, so every policy flew the course yawed about 40°,
 halving its lateral clearance in the opening (DEV_LOG, stage 4 review risk 1). The student approved adding one and
 retraining all three policies ("iterate on the PPO a bit"). This is a SPEC change after results, so it is recorded
-here and in DEV_LOG D4; the v1 models and results are kept (`models/no_yaw/`, `results/*_no_yaw*`).
+here and in DEV_LOG D4; the v1 models and results are kept (`models/archive/no_yaw/`, `results/archive/*_no_yaw*`).
 
 - **Reward:** r_v2 = r_v1 − w_ψ·(1 − cos(ψ − ψ_ref)), with ψ = atan2(R₁₀, R₀₀) the heading of the body x-axis and
   ψ_ref = `ref.yaw` (0 for every training mission and for the course). w_ψ = 0.5 to start: 40° costs about 0.12 per

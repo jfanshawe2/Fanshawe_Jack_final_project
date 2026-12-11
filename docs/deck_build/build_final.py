@@ -1,4 +1,4 @@
-"""Build the final-presentation deck (python docs/deck_build/build_final.py docs/When_the_Drone_Is_Wrong_5min.pptx docs/When_the_Drone_Is_Wrong_Final.pptx results).
+"""Build the final-presentation deck (python docs/deck_build/build_final.py docs/proposal/When_the_Drone_Is_Wrong_proposal_5min.pptx docs/When_the_Drone_Is_Wrong_Final.pptx results).
 
 Build the final-presentation deck from the proposal deck: keep its style and setup slides, add the results."""
 import copy

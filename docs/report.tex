@@ -1,0 +1,199 @@
+\documentclass[11pt]{article}
+% Same look as the proposal: 1 inch margins, Calibri-metric font.
+\usepackage[letterpaper,margin=1in]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage[sfdefault,lf]{carlito}
+\usepackage{microtype}
+\usepackage{enumitem}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{float}
+\usepackage{caption}
+\usepackage[hidelinks]{hyperref}
+\usepackage{xurl}
+\urlstyle{same}
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{4pt}
+\setlist{nosep,leftmargin=1.2em,topsep=1pt}
+\captionsetup{font=small,labelsep=period,skip=3pt}
+\newcommand{\sect}[1]{\par\vspace{2pt}{\large\textbf{#1}}\par}
+\pagestyle{plain}
+
+\begin{document}
+
+{\Large\textbf{When the Drone Is Wrong}}\\
+Jack Fanshawe, MECE 4990 final project.\\ Code: \url{https://github.com/jfanshawe2/Fanshawe_Jack_final_project}
+
+\sect{Introduction}
+Delivery fleets fly one controller on many drones: payloads change every flight, motors wear and the weather
+changes, so the drone is rarely the one the controller was designed for. I compared four ways of controlling a
+drone and asked which still flies when the drone is wrong, and how far ahead each needs to see. Learned
+controllers have beaten champion pilots (Kaufmann et al., 2023), but compared fairly, with the same objective and
+the same view of the path ahead, the geometric controller is more accurate on slower paths and reinforcement
+learning only wins when more agility is needed (Kunapuli et al., 2025). That is why I kept strong classical
+controllers as the baseline and gave every controller the same information. I used Opus 5.5 in Claude Code
+for the whole project.
+
+\sect{Method}
+The drone is the Skydio X2 model in MuJoCo (1.33\,kg, four motors of up to 13\,N), simulated at 2\,ms steps.
+Four controllers fly it:
+\begin{itemize}
+\item \emph{LQR} (Linear Quadratic Regulator) and the \emph{geometric controller} (Lee et al., 2010), both built
+from the physics; I matched their response speed so the comparison is fair.
+\item \emph{MPPI} (Model Predictive Path Integral control; Williams et al., 2017), which samples 1,024 short
+futures every 40\,ms and blends the best.
+\item \emph{PPO} (Proximal Policy Optimization; Schulman et al., 2017), trained by reinforcement learning in three
+versions: on the normal drone only (\emph{one drone}), on a new random faulty drone every flight (\emph{many
+drones}; Tobin et al., 2017), and the same plus its last 0.5\,s of readings so it can adapt mid-flight
+(\emph{memory}; Kumar et al., 2021).
+\end{itemize}
+\textbf{Course A} (one wall, about 1.4\,m/s) tests what happens when the drone is wrong: different from the drone
+the controller was designed or trained for. Five faults change only the simulated drone; every controller keeps
+the normal drone's numbers. They are extra payload, lost thrust on one motor, motor
+lag, sensor delay and a gusting crosswind, each stepped up on its own with 10 seeded runs per level.
+\textbf{Course B} (three walls 4\,m apart, 1.5--4.5\,m/s) tests the opposite: a normal drone on a hard course
+where speed is required. For the
+sight tests on both courses each opening is placed at random every run, and a simulated stereo camera, modelled on
+the RealSense used by Loquercio et al.\ (2021), only sees it within a set distance. Weather adds that camera's
+published noise, dropped frames and delay, from clear to smoke. A run fails if the drone hits a wall or the
+ground, flips past 90$^\circ$ or strays more than 1\,m from its path.
+
+\sect{Simulation example figures}
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.49\linewidth]{../results/course_a_render.jpg}\hfill
+\includegraphics[width=0.49\linewidth]{../results/course_b_render.png}
+\caption{Course A (left) with the drone's view ahead in orange, and course B (right) with one random layout of the
+three openings; flown path orange, path ahead faded (our MuJoCo renders).}
+\end{figure}
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.52\linewidth]{../results/preview.png}
+\caption{Course A: success rate against how far ahead the drone can see (20 runs per distance, Wilson 95\%
+bands). Below 1\,m most runs hit the wall; every controller gets all 20 runs through from 1.5--3\,m, about 1--2\,s
+of warning.}
+\end{figure}
+
+\sect{Results and discussion}
+Table 1 gives, for each fault, the highest level at which all 10 runs still succeeded.
+\begin{table}[H]
+\centering\small
+\caption{Course A, 100\% success up to (higher is better; $\geq$ = never failed at the largest level tested).}
+\begin{tabular}{lcccccc}
+\toprule
+Fault & Geometric & LQR & MPPI & PPO one & PPO many & PPO memory \\
+\midrule
+Extra payload (drone 1.33\,kg) & 0.13\,kg & 0.13\,kg & 0.13\,kg & 0.66\,kg & 0.66\,kg & 0.66\,kg \\
+Motor 1 thrust lost (of 13\,N) & 5.2\,N & 5.2\,N & 0\,N & $\geq$7.8\,N & 3.9\,N & $\geq$7.8\,N \\
+Motor lag & 0.06\,s & 0.06\,s & 0.12\,s & 0.04\,s & 0.08\,s & 0.12\,s \\
+Sensor delay & 0.04\,s & 0.02\,s & 0.06\,s & 0.02\,s & 0.04\,s & 0.06\,s \\
+Crosswind & 4\,m/s & 3\,m/s & 2\,m/s & 4\,m/s & 2\,m/s & 3\,m/s \\
+\bottomrule
+\end{tabular}
+\end{table}
+PPO with memory is the most robust: it is never the worst and is best or joint best on four of five faults. It
+still flies with 60\% of one motor's thrust gone, and every PPO carries five times the payload of the three
+model-based controllers, which have no integral action and sag into the bottom of the opening (PPO's own limit is
+its 1.6$\times$ hover thrust cap). Two results look odd: memory PPO is worse than the one-drone PPO in crosswind,
+and many-drones PPO fails at 40\% motor loss while the one-drone version never does. Each sits at the edge of that
+policy's practice range: many-drones practised up to 30\% motor loss and memory up to 3\,m/s wind. On random
+practice missions the one-drone policy also tracked to 6.0\,cm against 7.7--8.0\,cm for the other two, which may
+explain part of the gap, but I did not test this. My untested guess for many-drones is that without memory it
+cannot tell a weak motor from wind.
+
+\begin{table}[H]
+\centering\small
+\caption{Course B, 100\% success up to, each condition pushed alone from 1.5\,m/s in clear weather (smoke is the
+worst weather level; for sight, lower is better).}
+\begin{tabular}{lcccccc}
+\toprule
+Condition & Geometric & LQR & MPPI & PPO one & PPO many & PPO memory \\
+\midrule
+Speed & 4.5\,m/s & 2.5\,m/s & 2.5\,m/s & 1.5\,m/s & 1.5\,m/s & 1.5\,m/s \\
+Weather at 1.5\,m/s & smoke & smoke & smoke & smoke & night & smoke \\
+Shortest sight at 1.5\,m/s & 2\,m & 2\,m & 2\,m & 2\,m & 3\,m & 3\,m \\
+\bottomrule
+\end{tabular}
+\end{table}
+On course B the order flips (Table 2), unlike Kunapuli et al., though my PPO's thrust cap and gentle practice
+paths make this an unequal test. The geometric controller never lost a run, even at 4.5\,m/s, while every PPO,
+retrained for speeds up to 5\,m/s, already loses runs at 2.5\,m/s; memory PPO scores 0/20 at 4.5\,m/s because it
+hits its thrust cap on the hard start and drifts into the first wall. I think there are three reasons PPO fails
+earlier. The geometric controller turns the path's acceleration directly into thrust and tilt, so at 2.5\,m/s it
+passes each opening within about 1\,cm, while the PPOs are 3--4\,cm off on average. The slalom needs sharp swerves
+that PPO's practice paths rarely contained, and its thrust is capped. At slow speed weather barely matters, but at
+3.5\,m/s smoke and night leave 2.5--3\,m of sight, below the 3--4\,m needed, and most runs fail. So no controller
+won both: memory PPO handled the wrong drone best, geometric the fast course.
+
+Limits: the drone knows its true position and the camera ignores tilt; on course B seeing beyond 4\,m cannot
+help, as the walls are 4\,m apart; the fault runs differ only by a 5\,cm start offset (plus gusts), so their success rates are nearly
+all 0 or 1; and two fast PPO policies miss my precision bar by 0.6\,cm and 0.02\,mm. The AI models and second simulator from the proposal were not done.
+
+\sect{AI workflow evaluation}
+I kept the HW7/HW8 process: a spec with every check and tolerance first, one agent writing the code, a separate
+agent writing the tests from the spec without seeing the code, and a fresh agent reviewing each stage before it was
+committed. The core of it was oracles: answers known before any code ran, with tolerances fixed in advance. Before
+trusting any controller I checked the simulator itself: hover thrust must equal the drone's weight, with the motors
+off it must fall as ½·g·t², and mirrored commands must give a mirrored flight. For MPPI, LQR's known optimum near hover was the
+answer key. Later stages had their own, such as the payload sag matching the analytic offset within 5\%
+and a blind run reproducing the plain course exactly. None of the bugs below crashed anything; each gave a plausible
+result, and oracles, reviewers or odd-looking results caught them. The project ended with
+173 passing tests and 12 failures logged with evidence before each fix. Errors it made:
+\begin{enumerate}
+\item \textbf{Steering on old data.} The controllers were handed the drone's state from before the last 2\,ms step.
+The free-fall error had the right size but the wrong sign; the review agent traced it.
+\item \textbf{PPO flew sideways.} Its reward never mentioned heading, so it flew the opening turned 40$^\circ$,
+halving its clearance. The review agent caught it; adding a heading term raised the one-drone policy's wind limit (first level below
+half success) from 3 to 6\,m/s.
+\item \textbf{A wall that wasn't solid.} After moving the wall for the random openings, MuJoCo still checked
+collisions against the old wall, and a blind drone ``passed'' 44\,cm off-centre. The agent caught this from its own
+first results.
+\item \textbf{The path planner swung 15\,m.} One noisy night frame made the wall look twice as far away, and
+re-planning every frame fed back on itself. All six controllers failing on exactly the same runs gave it away. I
+asked for ``the best senior robotics fix'', and it rebuilt the estimator and planner with outlier rejection and a
+swerve limit.
+\item \textbf{Overstated claims.} The agent wrote ``best of all six'' where there was a tie, applied a 9\,cm
+clearance to the wrong axis, and titled a results slide ``survives'' when it showed the first failure. Reviewers caught
+the first two and my questions the third.
+\end{enumerate}
+The independent test-writer and reviewers were the most useful parts: they found what the building agent missed. The weakest part was retraining PPO for speed, which took four attempts for two of the three policies and was
+judged by a precision rule that turned out tighter than the run-to-run noise. If I did this again I would fix the
+table formats before running anything, run the faults on both courses, and set up API access for the AI models from
+the start.
+
+\sect{Conclusion}
+When the drone is wrong, PPO with memory holds up best; when the job is fast and precise, the geometric controller
+wins; and every controller needs one to two seconds of warning, so weather only matters once speed takes that away.
+I would next try combining them: exact physics for flying and a learned correction for what the model gets wrong.
+
+\newpage\sect{References}
+{\footnotesize\setlength{\parskip}{1pt}
+Kaufmann, E., Bauersfeld, L., Loquercio, A., M\"uller, M., Koltun, V., \& Scaramuzza, D. (2023). Champion-level
+drone racing using deep reinforcement learning. \emph{Nature, 620}(7976), 982--987.
+\url{https://doi.org/10.1038/s41586-023-06419-4}
+
+Kumar, A., Fu, Z., Pathak, D., \& Malik, J. (2021). RMA: Rapid motor adaptation for legged robots. In
+\emph{Robotics: Science and Systems XVII}. \url{https://doi.org/10.15607/RSS.2021.XVII.011}
+
+Kunapuli, P., Welde, J., Jayaraman, D., \& Kumar, V. (2025). \emph{Leveling the playing field: Carefully comparing
+classical and learned controllers for quadrotor trajectory tracking} (arXiv:2506.17832).
+\url{https://doi.org/10.48550/arXiv.2506.17832}
+
+Lee, T., Leok, M., \& McClamroch, N. H. (2010). Geometric tracking control of a quadrotor UAV on SE(3). In
+\emph{49th IEEE Conference on Decision and Control} (pp.\ 5420--5425). \url{https://doi.org/10.1109/CDC.2010.5717652}
+
+Loquercio, A., Kaufmann, E., Ranftl, R., M\"uller, M., Koltun, V., \& Scaramuzza, D. (2021). Learning high-speed
+flight in the wild. \emph{Science Robotics, 6}(59), eabg5810. \url{https://doi.org/10.1126/scirobotics.abg5810}
+
+Schulman, J., Wolski, F., Dhariwal, P., Radford, A., \& Klimov, O. (2017). \emph{Proximal policy optimization
+algorithms} (arXiv:1707.06347). \url{https://doi.org/10.48550/arXiv.1707.06347}
+
+Tobin, J., Fong, R., Ray, A., Schneider, J., Zaremba, W., \& Abbeel, P. (2017). Domain randomization for
+transferring deep neural networks from simulation to the real world. In \emph{2017 IEEE/RSJ IROS} (pp.\ 23--30).
+\url{https://doi.org/10.1109/IROS.2017.8202133}
+
+Williams, G., Wagener, N., Goldfain, B., Drews, P., Rehg, J. M., Boots, B., \& Theodorou, E. A. (2017).
+Information theoretic MPC for model-based reinforcement learning. In \emph{2017 IEEE ICRA} (pp.\ 1714--1721).
+\url{https://doi.org/10.1109/ICRA.2017.7989202}
+}
+\end{document}

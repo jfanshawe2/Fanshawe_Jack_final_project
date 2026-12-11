@@ -54,7 +54,7 @@ clearance. Adding a heading penalty and retraining changed the results:
 | Wind | 3 → **6 m/s** | 6 → 4 m/s | 6 → 6 m/s |
 | Mean heading error, random missions | 37° → 6.5° | 40° → 7.6° | 93° → 1.8° |
 
-The old version is kept in `results/breaking_points_no_yaw.md` and `models/no_yaw/`.
+The old version is kept in `results/archive/breaking_points_no_yaw.md` and `models/archive/no_yaw/`.
 
 ## Caveats (read before quoting a number)
 

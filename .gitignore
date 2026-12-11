@@ -6,3 +6,6 @@ __pycache__/
 results/*.mp4
 results/ppo_logs*/
 MUJOCO_LOG.TXT
+
+# local presenting copies of the deck
+docs/*_FINAL_v*.pptx

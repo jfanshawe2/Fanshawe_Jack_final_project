@@ -181,7 +181,7 @@ did not see `drone/rl_env.py`, `drone/controllers/ppo.py` or `train_ppo.py`.
   - Action: collective thrust and body rates at 50 Hz through the same 500 Hz rate loop as MPPI.
 - **Reward weights:** the initial values in SPEC 7.1 were used unchanged. No tuning was needed, so they are frozen as
   written.
-- **Learning curve** (v1; now `results/ppo_learning_curve_no_yaw.png`): return rises from about −42 (an early crash) to about 400
+- **Learning curve** (v1; now `results/archive/ppo_learning_curve_no_yaw.png`): return rises from about −42 (an early crash) to about 400
   (about 1.0 per step, near-perfect tracking) by about 1M steps, then holds. Occasional single-episode dips remain:
   a few random missions still end in a crash late in training.
 - **First test run** (before the model existed): 3 failed (P6–P8, model missing, as designed), 10 passed.
@@ -272,7 +272,7 @@ Spec written first (SPEC section 8); fault tests written from it by a separate a
   recorded here.
 
 - **F7 result:** the retrained memory policy (lr 1e-4, batch 4096, 5 epochs, 8M steps) reached a return of about 360
-  and passes X9 (nominal course). The first try's curve is kept as `results/ppo_memory_first_try_learning_curve.png`.
+  and passes X9 (nominal course). The first try's curve is kept as `results/archive/ppo_memory_first_try_learning_curve.png`.
 
 ### Fault sweep, all six controllers
 
@@ -369,7 +369,7 @@ clearance. It is fragile, not a robustness difference (see review finding 1 belo
   bit". Risk 2 (near-replicate sweep runs) was not answered and stays open.
 - **SPEC change after results:** SPEC 7.6. Reward gains −0.5·(1 − cos ψ_err); new reset option `R`; new oracles P9
   and P10, fixed before training. Iteration is judged on random missions only (`eval_ppo.py`); the course stays held
-  out. The v1 models and results are kept in `models/no_yaw/` and `results/*_no_yaw*`.
+  out. The v1 models and results are kept in `models/archive/no_yaw/` and `results/archive/*_no_yaw*`.
 - **v1 baseline on the 10 evaluation missions** (`eval_ppo.py`, before any retraining):
 
   | Policy | Missions | Success | Mean abs yaw | Max abs yaw | RMS error |
@@ -562,7 +562,7 @@ separate agent from the SPEC.
     priority.
   - MPPI under-tilts (5–8° against 19–28°) because of its stage 2 tuning.
 - **Fixed:** `run` restores `controller.mission` after a perception run (regression test). The v1 raw data was moved
-  into `results/stage5_v1/`.
+  into `results/archive/stage5_v1/`.
 - **Disclosed:** perfect self-localisation; the sensor uses the true state; T_a assumes a start from rest (a mid-flight
   re-plan can exceed a_max; W18 bounds it at 3·a_max); `n_rejected` includes the frame the filter re-initialises from.
 
@@ -653,7 +653,7 @@ separate agent from the SPEC.
 
   Both were chosen only by the pre-set random-mission numbers, never by course B. Both fly the stage 1 course
   cleanly. Their acceptance misses are disclosed in RESULTS.md. Every rejected attempt is kept in
-  `models/fast_attempts/`.
+  `models/archive/fast_attempts/`.
 
 ### Stage 6 review (fresh agent): no code bugs; descriptions corrected
 
