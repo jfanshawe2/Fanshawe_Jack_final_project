@@ -369,14 +369,15 @@ table(s, 0.5, 1.45, 12.33, 2.9, rows, [1.75, 3.2, 1.15, 1.0, 1.0, 1.35, 1.48, 1.
       ((WHITE if r % 2 else TINT), False, GREY) if c == 1 else None)
 caption(s, 0.5, 4.42, 12.33, "Shaded = best in its row. Weather from mildest to worst: clear, fog, rain, dense fog, "
         "night, smoke (smoke = perfect even at the worst level). 20 runs per level.")
-for i, (big, label) in enumerate([("4.5 m/s", "geometric never lost a run at any speed; every PPO loses runs from "
-                                   "2.5 m/s"),
-                                  ("smoke", "at 1.5 m/s weather barely matters: five of six perfect even in smoke"),
-                                  ("2 m", "of sight (about 1.3 s of warning) is enough for most at 1.5 m/s")]):
-    x = 0.5 + i * 4.18
-    box(s, x, 4.95, 3.97, 1.75, TINT, MSO_SHAPE.ROUNDED_RECTANGLE)
-    text(s, x + 0.25, 4.95, 3.5, 1.75, [([(big, 28, True, BLUE)], {"after": 2}), ([(label, 14, False, INK)], {})],
-         anchor=MSO_ANCHOR.MIDDLE)
+box(s, 0.5, 4.85, 12.33, 1.9, TINT, MSO_SHAPE.ROUNDED_RECTANGLE)
+text(s, 0.8, 4.95, 11.8, 1.75, [
+    ([("Why geometric beats PPO at speed", 17, True, NAVY)], {"after": 4}),
+    ([("Exact physics:  ", 14, True, BLUE), ("turns the path's acceleration straight into thrust and tilt; at 2.5 m/s it "
+      "passes within about 1\u00a0cm of centre, the PPOs 3–4\u00a0cm off", 14, False, INK)], {"after": 2}),
+    ([("Thrust headroom:  ", 14, True, BLUE), ("it can use up to about 4× hover thrust (53° tilt at 4.5 m/s); PPO is "
+      "capped at 1.6×", 14, False, INK)], {"after": 2}),
+    ([("Practice:  ", 14, True, BLUE), ("PPO trained on gentle point-to-point paths, rarely sharp slalom swerves, and "
+      "retraining it for speed cost precision", 14, False, INK)], {})])
 
 # 11  The trade-off
 s = NEW["trade"] = new_slide(14, "The Trade-Off", "No controller wins both tests", "Takeaway",
