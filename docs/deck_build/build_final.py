@@ -187,7 +187,7 @@ set_runs(fair, ["Same information and score for all; LQR matched to the geometri
                 "10 to 20 seeded runs per setting."])
 
 work = old[9]
-set_runs(shape_named(work, "Text 0"), ["5  ", "How We Built It"])
+set_runs(shape_named(work, "Text 0"), ["6  ", "How We Built It"])
 set_runs(shape_named(work, "Text 0", 1), ["Claude Code, HW7/HW8 process: spec first, tests by a separate agent, "
                                           "a fresh agent reviews every stage"])
 why = find_text(work, "Why:")
@@ -217,14 +217,16 @@ closing.notes_slide.notes_text_frame.text = (
 
 # ------------------------------------------------------------------------------------------ new slides
 # 6  What the checks caught
-s = new_slide(6, "What the Checks Caught", "Every stage's review found something, and none of these crashed the code",
+NEW = {}
+s = NEW["checks"] = new_slide(7, "What the Checks Caught", "Every stage's review found something, and none of these crashed the code",
               "Agentic workflow",
               "Here's what that process caught. The controllers read the state one step late; the review agent "
               "traced it. The motor lag model blew up during training. The review agent noticed PPO flew through the "
               "opening turned 40 degrees, which halved its clearance; fixing that doubled its wind limit. The wall I "
               "moved for the hidden openings wasn't actually solid: a blind drone 'passed' 44 cm off-centre. And the "
-              "shared planner blew up to 15 metres, which I only spotted because all six controllers failed on "
-              "exactly the same runs. Reviewers also caught me overstating results three times.")
+              "shared path planner, which turns the camera's guess of where the opening is into the path every "
+              "controller follows, kept re-planning on noisy night frames until the path swung 15 metres sideways. "
+              "I only spotted it because all six controllers crashed on exactly the same runs. Reviewers also caught me overstating results three times.")
 rows = [["What went wrong", "How it showed up", "What caught it"],
         ["Controllers read the drone's state one step late", "Free-fall check slightly off",
          "Review agent, stage 1"],
@@ -232,15 +234,16 @@ rows = [["What went wrong", "How it showed up", "What caught it"],
         ["PPO flew the opening turned 40°", "Half the clearance; wind limit only 3 m/s",
          "Review agent, stage 4 (fixed: 6 m/s)"],
         ["The moved wall wasn't solid", "A blind drone \"passed\" 44 cm off-centre", "My check of first results"],
-        ["Shared planner blew up to 15 m", "All six controllers failed on the same runs", "Pattern too clean, stage 5"]]
+        ["Shared path planner swung the path 15 m sideways", "All six controllers crashed on the same runs",
+         "Pattern too clean, stage 5"]]
 table(s, 0.5, 1.45, 12.33, 3.75, rows, [4.3, 4.5, 3.53], size=15)
 callout(s, 0.5, 5.5, 12.33, 1.2, "Plus:  ",
         "reviewers caught me overstating results three times, such as \"best of all six\" and a clearance figure "
         "applied to the wrong axis. Each correction is in the log.")
 
 # 7  Breaking points
-s = new_slide(7, "Results: When the Drone Is Wrong",
-              "How much of each fault a controller survives before most of its runs fail (higher is better)",
+s = NEW["faults"] = new_slide(8, "Results: When the Drone Is Wrong",
+              "The first fault level at which most of a controller's runs fail (higher is better)",
               "Results 1 of 3",
               "First result: the faults. Each number is how much of a fault a controller survives before more than "
               "half its runs fail, so higher is better. The classical controllers sag under payload because they "
@@ -256,8 +259,8 @@ rows = [["Fault", "Geometric", "LQR", "MPPI", "PPO one drone", "PPO many drones"
         ["Crosswind", "6 m/s", "6 m/s", "4 m/s", "6 m/s", "4 m/s", "6 m/s"]]
 table(s, 0.5, 1.45, 12.33, 3.1, rows, [2.6, 1.55, 1.45, 1.45, 1.75, 1.83, 1.7], size=15,
       cell_fill=lambda r, c, v: (GOOD, True, NAVY) if c in best[r] else None)
-caption(s, 0.5, 4.62, 12.33, "Shaded = best in its row. \"never\" = still flying with 60% of the motor's thrust "
-        "lost. 10 seeded runs per level; PPO's payload limit is its thrust cap, not what it learned.")
+caption(s, 0.5, 4.62, 12.33, "Shaded = best in its row. \"never\" = still flying at the largest loss tested (60%). "
+        " 10 seeded runs per level; PPO's payload limit is its thrust cap, not what it learned.")
 for i, (head, body) in enumerate([("PPO with memory", "never the worst; best or joint-best on 4 of 5 faults"),
                                   ("MPPI", "best with timing faults: survives 0.16 s lag and 0.12 s delay"),
                                   ("Fixing PPO's heading", "it flew 40° sideways; fixed, its wind limit doubled")]):
@@ -267,7 +270,7 @@ for i, (head, body) in enumerate([("PPO with memory", "never the worst; best or 
          anchor=MSO_ANCHOR.MIDDLE)
 
 # 8  How far ahead it must see
-s = new_slide(8, "How Far Ahead It Must See",
+s = NEW["preview"] = new_slide(10, "How Far Ahead It Must See",
               "The opening is hidden in a new place every run; the drone only learns where once its camera sees it",
               "Results 2 of 3",
               "Second: how far ahead does each controller need to see? Each run hides the opening somewhere new, and "
@@ -290,7 +293,7 @@ text(s, 8.6, 4.8, 4.2, 0.8, [([("Below 1 m the planner, not the controller, sets
                                  "need the most warning.", 13, False, GREY, True)], {})])
 
 # 9  Course B
-s = new_slide(9, "Course B: Faster and Harder",
+s = NEW["courseb"] = new_slide(11, "Course B: Faster and Harder",
               "Three hidden openings 4 m apart, flown at 1.5 to 4.5 m/s with the same camera and weather",
               "Results 3 of 3",
               "Because the first course was too easy for weather to matter, I built a harder one: three walls, each "
@@ -311,7 +314,7 @@ for i, (head, body) in enumerate([("Three hidden openings", "up to 1 m apart sid
     text(s, 9.6, y - 0.02, 3.25, 1.3, [([(head, 17, True, NAVY)], {"after": 3}), ([(body, 14, False, INK)], {})])
 
 # 10  Speed and weather now matter
-s = new_slide(10, "Speed and Weather Now Matter", "Runs out of 20 that cleared all three walls (higher is better)",
+s = NEW["speed"] = new_slide(12, "Speed and Weather Now Matter", "Runs out of 20 that cleared all three walls (higher is better)",
               "Results 3 of 3",
               "And now speed and weather matter. At 1.5 metres per second everyone clears all three walls. By 3.5 "
               "only the geometric controller clears every run, and at 4.5 MPPI and two of the PPOs collapse. Smoke "
@@ -346,7 +349,7 @@ callout(s, 6.83, 5.4, 6.0, 1.3, "Weather:  ", "smoke and night (2.5–3 m of sig
         size=15)
 
 # 11  The trade-off
-s = new_slide(11, "The Trade-Off", "No controller wins both tests", "Takeaway",
+s = NEW["trade"] = new_slide(13, "The Trade-Off", "No controller wins both tests", "Takeaway",
               "So the headline is a trade-off. When the drone is wrong, PPO with memory is the one to have: it never "
               "broke even with 60 percent of a motor's thrust gone. But on the fast course it scored zero at 4.5 "
               "metres per second, because it hits its thrust limit on the hard start. The geometric controller is the "
@@ -373,7 +376,7 @@ callout(s, 0.5, 5.45, 12.33, 1.25, "For a fleet:  ",
         "flying.", size=16)
 
 # 12  Limits
-s = new_slide(12, "What We Can't Claim Yet", "Honest limits, and what comes next", "Limits",
+s = NEW["limits"] = new_slide(15, "What We Can't Claim Yet", "Honest limits, and what comes next", "Limits",
               "What I can't claim yet. The drone knows exactly where it is, and its camera ignores tilt. On course B "
               "seeing past four metres can't help, by design. The fault runs differ only by a small start offset, so "
               "the error bars there overstate the certainty. Two of the fast PPO policies are the best of four "
@@ -394,9 +397,134 @@ for i, (head, body) in enumerate(cards):
          [([(head, 19, True, ORANGE if nxt else NAVY)], {"after": 10}), ([(body, 16, False, WHITE if nxt else INK)], {})],
          anchor=MSO_ANCHOR.MIDDLE)
 
+# 4  Three versions of PPO
+s = NEW["versions"] = new_slide(4, "Three Versions of PPO",
+              "Same network and reward; what changes is what it practises on and what it can see", "Controllers: PPO",
+              "PPO came in three versions. The one-drone version practises only on the normal drone. The many-drones "
+              "version practises on a different, randomly faulty drone every flight: heavier, a weak motor, lag, "
+              "delay, wind, each switched on half the time. It has to find one way of flying that works for all of "
+              "them, without knowing which one it's in. The memory version practises on the same faulty drones but "
+              "also sees its last half second of readings, so it can work out how this particular drone is "
+              "responding, say that one motor is weak, and adjust mid-flight, a bit like a pilot feeling a heavy "
+              "drone. That's why it ends up the most robust.")
+versions = [
+    ("PPO one drone", NAVY, "the normal drone only, on random practice paths",
+     "where it is against the path, right now",
+     "Precise on the drone it knows, with no reason to cope with faults."),
+    ("PPO many drones", BLUE, "a new random faulty drone every flight: up to 50% extra payload, 30% motor loss, "
+     "0.06\u00a0s lag, 0.04\u00a0s delay, 3\u00a0m/s wind",
+     "the same as one drone",
+     "Must find one way of flying that suits them all, without knowing which drone it's in."),
+    ("PPO memory", RUST, "the same random faulty drones",
+     "also its last 0.5 s of readings (25 of them)",
+     "Can tell how this drone responds (heavy? weak motor?) and adapt mid-flight, like a pilot feeling the controls."),
+]
+for i, (head, col, prac, sees, result) in enumerate(versions):
+    x = 0.5 + i * 4.18
+    box(s, x, 1.45, 3.97, 0.6, col)
+    text(s, x + 0.25, 1.45, 3.5, 0.6, [([(head, 19, True, WHITE)], {})], anchor=MSO_ANCHOR.MIDDLE)
+    box(s, x, 2.05, 3.97, 3.15, TINT)
+    text(s, x + 0.25, 2.25, 3.5, 2.85, [
+        ([("Practises on:  ", 15, True, NAVY), (prac, 15, False, INK)], {"after": 10}),
+        ([("Sees:  ", 15, True, NAVY), (sees, 15, False, INK)], {"after": 10}),
+        ([(result, 15, True, col)], {})])
+callout(s, 0.5, 5.5, 12.33, 0.95, "Why it matters:  ",
+        "memory turns \"cope with every drone on average\" into \"notice which drone this is, then fly it\".", size=15)
+
+# 5  The two courses
+s = NEW["courses"] = new_slide(5, "The Two Courses",
+              "Course A for faults, sight and weather; course B for speed. Where marked, openings are placed at random",
+              "Setup",
+              "We flew two courses. Course A has one wall, flown at about 1.4 metres per second. For the fault tests "
+              "the opening sits in the centre and the drone flies through gusty wind. For the sight and weather tests "
+              "the opening is moved to a random place every run, so the drone has to see it before it can aim. "
+              "Course B is the harder one: three walls four metres apart, each opening placed at random every run, so "
+              "it becomes a slalom, flown at 1.5 up to 4.5 metres per second. A flight fails if it hits the ground or "
+              "a wall, flips over, or strays more than a metre from its path.")
+course_a = [sh for sh in old[7].shapes if sh.shape_type == 13][0]
+import io
+picture(s, io.BytesIO(course_a.image.blob), 0.5, 1.45, w=6.0, h=3.0, alt="Course A in MuJoCo: one wall with an opening")
+picture(s, f"{RES}/course_b_render.png", 6.83, 1.45, w=6.0, h=3.0,
+        alt="Course B in MuJoCo: three walls with randomly placed openings")
+caption(s, 0.5, 4.5, 6.0, "Course A in MuJoCo (our render)")
+caption(s, 6.83, 4.5, 6.0, "Course B, one random layout (our render); flown path orange")
+for x, head, lines in ((0.5, "Course A: one wall, about 1.4 m/s",
+                        [("Fault tests:  ", "opening fixed in the centre, gusty wind"),
+                         ("Sight and weather tests:  ", "opening placed at random every run (up to 0.5 m sideways, "
+                          "0.2 m up or down)")]),
+                       (6.83, "Course B: three walls 4 m apart, 1.5–4.5 m/s",
+                        [("Every run:  ", "each opening placed at random, independently"),
+                         ("So:  ", "consecutive openings can be 1 m apart sideways, a slalom at speed")])):
+    paras = [([(head, 18, True, NAVY)], {"after": 6})]
+    paras += [([(a, 14, True, BLUE), (b, 14, False, INK)], {"after": 4}) for a, b in lines]
+    text(s, x, 4.85, 6.0, 1.3, paras)
+callout(s, 0.5, 6.25, 12.33, 0.6, "Fails if:  ",
+        "it hits the ground or a wall, flips past 90°, or strays over 1 m from its path. 10–20 seeded runs per "
+        "setting.", size=14)
+
+# 9  Last level passed, in real units
+s = NEW["lastlevel"] = new_slide(9, "How Far Each Got Before Failing",
+              "The last fault level where most runs still succeeded, in real units (higher is better)",
+              "Results 1 of 3",
+              "The same results the other way round: the last level each controller got through, in real units. The "
+              "classical controllers and MPPI carry only 0.13 kilograms extra, on a 1.3 kilogram drone. The PPOs carry "
+              "0.66. PPO with memory and the one-drone PPO still fly with 7.8 newtons of motor one's 13 newtons "
+              "gone, the largest loss I tested. The true limit lies somewhere between this level and the next one "
+              "tested.")
+rows = [["Last level passed", "Geometric", "LQR", "MPPI", "PPO one drone", "PPO many drones", "PPO memory"],
+        ["Extra payload (drone: 1.33 kg)", "0.13 kg", "0.13 kg", "0.13 kg", "0.66 kg", "0.66 kg", "0.66 kg"],
+        ["Motor 1 thrust lost (of 13 N)", "5.2 N", "5.2 N", "2.6 N", "≥ 7.8 N", "3.9 N", "≥ 7.8 N"],
+        ["Motor lag", "0.06 s", "0.06 s", "0.12 s", "0.04 s", "0.08 s", "0.12 s"],
+        ["Sensor delay", "0.04 s", "0.02 s", "0.08 s", "0.04 s", "0.04 s", "0.06 s"],
+        ["Crosswind (mean, gusting)", "4 m/s", "4 m/s", "3 m/s", "4 m/s", "3 m/s", "4 m/s"]]
+best2 = {1: {4, 5, 6}, 2: {4, 6}, 3: {3, 6}, 4: {3}, 5: {1, 2, 4, 6}}
+table(s, 0.5, 1.45, 12.33, 3.1, rows, [3.2, 1.45, 1.35, 1.35, 1.6, 1.78, 1.6], size=15,
+      cell_fill=lambda r, c, v: (GOOD, True, NAVY) if c in best2[r] else None)
+caption(s, 0.5, 4.62, 12.33, "Levels tested were steps (e.g. payload 10%, 20%, 30%, 50%, 75%), so the true limit lies "
+        "between this value and the next level tested, where most runs failed (previous slide). ≥ = never failed.")
+for i, (big, label) in enumerate([("5×", "more payload carried by every PPO than by the classical controllers"),
+                                  ("7.8 N", "of motor 1's 13 N lost, and PPO one drone and memory still fly"),
+                                  ("0.12 s", "of motor lag survived by MPPI and PPO memory, twice the classical")]):
+    x = 0.5 + i * 4.18
+    box(s, x, 5.15, 3.97, 1.55, TINT, MSO_SHAPE.ROUNDED_RECTANGLE)
+    text(s, x + 0.25, 5.15, 3.5, 1.55, [([(big, 30, True, BLUE)], {"after": 2}), ([(label, 14, False, INK)], {})],
+         anchor=MSO_ANCHOR.MIDDLE)
+
+# 14  Closing the gap
+s = NEW["gap"] = new_slide(14, "Closing the Gap: Precise PPO at Speed",
+              "What our results point to, from quickest to most ambitious", "Next steps",
+              "So how could PPO match the classical controllers at speed? Five things our results point to. Let it "
+              "see the path ahead, so it can start a swerve early. Raise its thrust limit: memory PPO failed at 4.5 "
+              "metres per second by hitting it. Reward precision where it matters, at the walls, and practise on "
+              "fast slaloms rather than gentle random paths. Fine-tune rather than retrain, and train several seeds, "
+              "because our results varied by up to 3.5 centimetres between runs. And the most promising: let the "
+              "geometric controller fly and have PPO learn only a correction for faults. That keeps the exact "
+              "physics at speed and the learned robustness.")
+ideas = [("Let it see the path ahead", "It reacts to where the path is now; the next 0.5–1 s lets it start a "
+          "swerve early."),
+         ("Raise its thrust limit", "Capped at 1.6× hover thrust; memory PPO failed at 4.5 m/s by hitting it."),
+         ("Reward precision where it counts", "Score the miss at each wall, and practise on fast slaloms, not gentle "
+          "random paths."),
+         ("Fine-tune, and train several seeds", "Fine-tuning beat starting over; retrains varied by up to 3.5 cm.")]
+for i, (head, body) in enumerate(ideas):
+    x, y = 0.5 + (i % 2) * 4.18, 1.5 + (i // 2) * 2.0
+    numbered(s, x, y + 0.05, i + 1)
+    text(s, x + 0.6, y, 3.4, 1.85, [([(head, 17, True, NAVY)], {"after": 4}), ([(body, 14, False, INK)], {})])
+box(s, 8.86, 1.45, 3.97, 3.95, NAVY, MSO_SHAPE.ROUNDED_RECTANGLE)
+numbered(s, 9.15, 1.75, 5, fill=RUST)
+text(s, 9.15, 2.3, 3.4, 3.0, [([("Most promising: learn a correction, not the whole job", 18, True, ORANGE)],
+                                {"after": 8}),
+                               ([("The geometric controller flies; PPO only adds a small correction for what the "
+                                  "model gets wrong. Exact physics at speed, learned robustness to faults.", 15,
+                                  False, WHITE)], {})])
+callout(s, 0.5, 5.75, 12.33, 1.0, "Our evidence:  ",
+        "geometric clears 20/20 at 4.5 m/s, memory PPO survives every motor loss we tested. A correction-based "
+        "controller aims to get both.", size=15)
+
 # ----------------------------------------------------------------------------------- order and delete
-new = list(prs.slides)[len(old):]
-order = [old[0], old[2], old[3], old[4], old[7], old[9]] + new + [old[11]] + old[12:]
+order = ([old[0], old[2], old[3], old[4], NEW["versions"], NEW["courses"], old[9]]
+         + [NEW[k] for k in ("checks", "faults", "lastlevel", "preview", "courseb", "speed", "trade", "gap",
+                             "limits")] + [old[11]] + old[12:])
 keep = {id(x) for x in order}
 lst = prs.slides._sldIdLst
 ids = {id(sl): el for sl, el in zip(prs.slides, list(lst))}
