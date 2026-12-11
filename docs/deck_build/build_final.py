@@ -17,6 +17,7 @@ TINT, LT2, WHITE, INK = RGBColor(0xF2, 0xF5, 0xFA), RGBColor(0xD9, 0xE2, 0xF3), 
 GOOD, BAD = RGBColor(0xDE, 0xEB, 0xF7), RGBColor(0xFB, 0xE5, 0xD6)
 
 prs = Presentation(SRC)
+DEFS = {'Extra payload': 'Drone made heavier; controllers still assume 1.33 kg', 'Motor 1 thrust lost': 'Motor 1 gives only part of the thrust it is asked for', 'Motor lag': 'Motors reach the commanded thrust gradually, not instantly', 'Sensor delay': 'Controller sees where the drone was a moment ago', 'Crosswind': 'Steady sideways wind plus random gusts'}
 old = list(prs.slides)
 TMPL = old[3]                      # "3 Classical Controllers": title, subtitle, section tag, slide number
 
@@ -116,7 +117,7 @@ def callout(slide, x, y, w, h, label, body, fill=NAVY, label_col=ORANGE, size=15
          anchor=MSO_ANCHOR.MIDDLE)
 
 
-def table(slide, x, y, w, h, rows, col_w, cell_fill=None, size=14, first_col_bold=True):
+def table(slide, x, y, w, h, rows, col_w, cell_fill=None, size=14, first_col_bold=True, left_cols=(0,)):
     """rows[0] is the header. cell_fill(r, c, value) -> (fill, bold, color) or None."""
     nr, nc = len(rows), len(rows[0])
     t = slide.shapes.add_table(nr, nc, Inches(x), Inches(y), Inches(w), Inches(h)).table
@@ -140,7 +141,7 @@ def table(slide, x, y, w, h, rows, col_w, cell_fill=None, size=14, first_col_bol
             tf = cell.text_frame
             tf.word_wrap = True
             p = tf.paragraphs[0]
-            p.alignment = PP_ALIGN.LEFT if c == 0 else PP_ALIGN.CENTER
+            p.alignment = PP_ALIGN.LEFT if c in left_cols else PP_ALIGN.CENTER
             run = p.add_run()
             run.text = val
             run.font.name, run.font.size, run.font.bold, run.font.color.rgb = "Calibri", Pt(size), bold, color
@@ -251,22 +252,23 @@ s = NEW["faults"] = new_slide(8, "Results: When the Drone Is Wrong",
               "is never the worst and tops or ties four of the five faults. Fixing PPO's heading doubled its wind "
               "limit.")
 best = {1: {4, 5, 6}, 2: {4, 6}, 3: {3, 6}, 4: {3}, 5: {1, 2, 4, 6}}
-rows = [["Fault", "Geometric", "LQR", "MPPI", "PPO one drone", "PPO many drones", "PPO memory"],
-        ["Extra payload", "20%", "20%", "20%", "75%", "75%", "75%"],
-        ["Motor 1 thrust lost", "50%", "50%", "30%", "never", "40%", "never"],
-        ["Motor lag", "0.08 s", "0.08 s", "0.16 s", "0.06 s", "0.12 s", "0.16 s"],
-        ["Sensor delay", "0.06 s", "0.04 s", "0.12 s", "0.06 s", "0.06 s", "0.08 s"],
-        ["Crosswind", "6 m/s", "6 m/s", "4 m/s", "6 m/s", "4 m/s", "6 m/s"]]
-table(s, 0.5, 1.45, 12.33, 3.1, rows, [2.6, 1.55, 1.45, 1.45, 1.75, 1.83, 1.7], size=15,
-      cell_fill=lambda r, c, v: (GOOD, True, NAVY) if c in best[r] else None)
-caption(s, 0.5, 4.62, 12.33, "Shaded = best in its row. \"never\" = still flying at the largest loss tested (60%). "
+rows = [["Fault", "What it is", "Geometric", "LQR", "MPPI", "PPO one drone", "PPO many drones", "PPO memory"],
+        ["Extra payload", DEFS["Extra payload"], "20%", "20%", "20%", "75%", "75%", "75%"],
+        ["Motor 1 thrust lost", DEFS["Motor 1 thrust lost"], "50%", "50%", "30%", "never", "40%", "never"],
+        ["Motor lag", DEFS["Motor lag"], "0.08 s", "0.08 s", "0.16 s", "0.06 s", "0.12 s", "0.16 s"],
+        ["Sensor delay", DEFS["Sensor delay"], "0.06 s", "0.04 s", "0.12 s", "0.06 s", "0.06 s", "0.08 s"],
+        ["Crosswind", DEFS["Crosswind"], "6 m/s", "6 m/s", "4 m/s", "6 m/s", "4 m/s", "6 m/s"]]
+table(s, 0.5, 1.45, 12.33, 3.4, rows, [1.75, 3.2, 1.15, 1.0, 1.0, 1.35, 1.48, 1.4], size=13, left_cols=(0, 1),
+      cell_fill=lambda r, c, v: (GOOD, True, NAVY) if (c - 1) in best[r] else
+      ((WHITE if r % 2 else TINT), False, GREY) if c == 1 else None)
+caption(s, 0.5, 4.92, 12.33, "Shaded = best in its row. \"never\" = still flying at the largest loss tested (60%). "
         " 10 seeded runs per level; PPO's payload limit is its thrust cap, not what it learned.")
 for i, (head, body) in enumerate([("PPO with memory", "never the worst; best or joint-best on 4 of 5 faults"),
                                   ("MPPI", "best with timing faults: survives 0.16 s lag and 0.12 s delay"),
                                   ("Fixing PPO's heading", "it flew 40° sideways; fixed, its wind limit doubled")]):
     x = 0.5 + i * 4.18
-    box(s, x, 5.2, 3.97, 1.35, TINT, MSO_SHAPE.ROUNDED_RECTANGLE)
-    text(s, x + 0.25, 5.2, 3.5, 1.35, [([(head, 17, True, NAVY)], {"after": 4}), ([(body, 14, False, INK)], {})],
+    box(s, x, 5.35, 3.97, 1.3, TINT, MSO_SHAPE.ROUNDED_RECTANGLE)
+    text(s, x + 0.25, 5.35, 3.5, 1.3, [([(head, 17, True, NAVY)], {"after": 4}), ([(body, 14, False, INK)], {})],
          anchor=MSO_ANCHOR.MIDDLE)
 
 # 8  How far ahead it must see
@@ -463,31 +465,34 @@ callout(s, 0.5, 6.25, 12.33, 0.6, "Fails if:  ",
         "setting.", size=14)
 
 # 9  Last level passed, in real units
-s = NEW["lastlevel"] = new_slide(9, "How Far Each Got Before Failing",
-              "The last fault level where most runs still succeeded, in real units (higher is better)",
-              "Results 1 of 3",
-              "The same results the other way round: the last level each controller got through, in real units. The "
-              "classical controllers and MPPI carry only 0.13 kilograms extra, on a 1.3 kilogram drone. The PPOs carry "
-              "0.66. PPO with memory and the one-drone PPO still fly with 7.8 newtons of motor one's 13 newtons "
-              "gone, the largest loss I tested. The true limit lies somewhere between this level and the next one "
-              "tested.")
-rows = [["Last level passed", "Geometric", "LQR", "MPPI", "PPO one drone", "PPO many drones", "PPO memory"],
-        ["Extra payload (drone: 1.33 kg)", "0.13 kg", "0.13 kg", "0.13 kg", "0.66 kg", "0.66 kg", "0.66 kg"],
-        ["Motor 1 thrust lost (of 13 N)", "5.2 N", "5.2 N", "2.6 N", "≥ 7.8 N", "3.9 N", "≥ 7.8 N"],
-        ["Motor lag", "0.06 s", "0.06 s", "0.12 s", "0.04 s", "0.08 s", "0.12 s"],
-        ["Sensor delay", "0.04 s", "0.02 s", "0.08 s", "0.04 s", "0.04 s", "0.06 s"],
-        ["Crosswind (mean, gusting)", "4 m/s", "4 m/s", "3 m/s", "4 m/s", "3 m/s", "4 m/s"]]
-best2 = {1: {4, 5, 6}, 2: {4, 6}, 3: {3, 6}, 4: {3}, 5: {1, 2, 4, 6}}
-table(s, 0.5, 1.45, 12.33, 3.1, rows, [3.2, 1.45, 1.35, 1.35, 1.6, 1.78, 1.6], size=15,
-      cell_fill=lambda r, c, v: (GOOD, True, NAVY) if c in best2[r] else None)
-caption(s, 0.5, 4.62, 12.33, "Levels tested were steps (e.g. payload 10%, 20%, 30%, 50%, 75%), so the true limit lies "
-        "between this value and the next level tested, where most runs failed (previous slide). ≥ = never failed.")
-for i, (big, label) in enumerate([("5×", "more payload carried by every PPO than by the classical controllers"),
-                                  ("7.8 N", "of motor 1's 13 N lost, and PPO one drone and memory still fly"),
-                                  ("0.12 s", "of motor lag survived by MPPI and PPO memory, twice the classical")]):
+s = NEW["lastlevel"] = new_slide(9, "Where Every Run Still Succeeded",
+              "The highest fault level at which all 10 runs succeeded, at that level and every level below "
+              "(higher is better)", "Results 1 of 3",
+              "Here's the strict version: the highest level where every single run succeeded, at that level and "
+              "every level below, in real units. The classical controllers and MPPI only carry 0.13 kilograms "
+              "extra on a 1.3 kilogram drone without losing a run; every PPO carries 0.66. The one-drone and "
+              "memory PPOs never lost a run even with 7.8 newtons of motor one's 13 newtons gone, the most I "
+              "tested. MPPI, interestingly, already loses a run at the smallest motor loss. The next level up is "
+              "where the first run failed.")
+rows = [["100% success up to", "What it is", "Geometric", "LQR", "MPPI", "PPO one drone", "PPO many drones",
+         "PPO memory"],
+        ["Extra payload", DEFS["Extra payload"], "0.13 kg", "0.13 kg", "0.13 kg", "0.66 kg", "0.66 kg", "0.66 kg"],
+        ["Motor 1 thrust lost", DEFS["Motor 1 thrust lost"] + " (max 13 N)", "5.2 N", "5.2 N", "0 N*", "≥ 7.8 N", "3.9 N", "≥ 7.8 N"],
+        ["Motor lag", DEFS["Motor lag"], "0.06 s", "0.06 s", "0.12 s", "0.04 s", "0.08 s", "0.12 s"],
+        ["Sensor delay", DEFS["Sensor delay"], "0.04 s", "0.02 s", "0.06 s", "0.02 s", "0.04 s", "0.06 s"],
+        ["Crosswind", DEFS["Crosswind"], "4 m/s", "3 m/s", "2 m/s", "4 m/s", "2 m/s", "3 m/s"]]
+best2 = {1: {4, 5, 6}, 2: {4, 6}, 3: {3, 6}, 4: {3, 6}, 5: {1, 4}}
+table(s, 0.5, 1.45, 12.33, 3.4, rows, [1.75, 3.2, 1.15, 1.0, 1.0, 1.35, 1.48, 1.4], size=13, left_cols=(0, 1),
+      cell_fill=lambda r, c, v: (GOOD, True, NAVY) if (c - 1) in best2[r] else (BAD, True, RUST) if v == "0 N*" else
+      ((WHITE if r % 2 else TINT), False, GREY) if c == 1 else None)
+caption(s, 0.5, 4.92, 12.33, "Shaded = best in its row. The next level tested is where the first run failed. ≥ = no "
+        "run failed at any level tested. *MPPI lost a run at the smallest motor loss tested (10%, 1.3 N).")
+for i, (big, label) in enumerate([("5×", "more payload than the classical controllers, with no run lost (every PPO)"),
+                                  ("7.8 N", "of motor 1's 13 N gone, and PPO one drone and memory never lost a run"),
+                                  ("0.12 s", "of motor lag with no run lost: MPPI and PPO memory, twice the classical")]):
     x = 0.5 + i * 4.18
-    box(s, x, 5.15, 3.97, 1.55, TINT, MSO_SHAPE.ROUNDED_RECTANGLE)
-    text(s, x + 0.25, 5.15, 3.5, 1.55, [([(big, 30, True, BLUE)], {"after": 2}), ([(label, 14, False, INK)], {})],
+    box(s, x, 5.35, 3.97, 1.35, TINT, MSO_SHAPE.ROUNDED_RECTANGLE)
+    text(s, x + 0.25, 5.35, 3.5, 1.35, [([(big, 28, True, BLUE)], {"after": 2}), ([(label, 14, False, INK)], {})],
          anchor=MSO_ANCHOR.MIDDLE)
 
 # 14  Closing the gap
