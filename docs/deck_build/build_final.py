@@ -1,0 +1,423 @@
+"""Build the final-presentation deck (python docs/deck_build/build_final.py docs/When_the_Drone_Is_Wrong_5min.pptx docs/When_the_Drone_Is_Wrong_Final.pptx results).
+
+Build the final-presentation deck from the proposal deck: keep its style and setup slides, add the results."""
+import copy
+import sys
+
+from pptx import Presentation
+from pptx.dml.color import RGBColor
+from pptx.enum.shapes import MSO_SHAPE
+from pptx.enum.text import MSO_ANCHOR, PP_ALIGN
+from pptx.util import Inches, Pt
+
+SRC, OUT, RES = sys.argv[1], sys.argv[2], sys.argv[3]   # proposal deck, output, results folder
+NAVY, BLUE, LBLUE = RGBColor(0x1F, 0x38, 0x64), RGBColor(0x2E, 0x75, 0xB6), RGBColor(0x9D, 0xC3, 0xE6)
+ORANGE, RUST, GREY = RGBColor(0xF4, 0xB1, 0x83), RGBColor(0xC5, 0x5A, 0x11), RGBColor(0x59, 0x59, 0x59)
+TINT, LT2, WHITE, INK = RGBColor(0xF2, 0xF5, 0xFA), RGBColor(0xD9, 0xE2, 0xF3), RGBColor(0xFF, 0xFF, 0xFF), RGBColor(0x26, 0x26, 0x26)
+GOOD, BAD = RGBColor(0xDE, 0xEB, 0xF7), RGBColor(0xFB, 0xE5, 0xD6)
+
+prs = Presentation(SRC)
+old = list(prs.slides)
+TMPL = old[3]                      # "3 Classical Controllers": title, subtitle, section tag, slide number
+
+
+# ---------------------------------------------------------------------------------------------- helpers
+def set_runs(shape, texts):
+    """Replace the text of the first paragraph's runs in order (keeps their formatting)."""
+    runs = shape.text_frame.paragraphs[0].runs
+    for r, t in zip(runs, texts):
+        r.text = t
+
+
+def shape_named(slide, name, nth=0):
+    return [s for s in slide.shapes if s.name == name][nth]
+
+
+def find_text(slide, start):
+    for s in slide.shapes:
+        if s.has_text_frame and s.text_frame.text.startswith(start):
+            return s
+    raise KeyError(start)
+
+
+def new_slide(num, title, subtitle, tag, notes):
+    s = prs.slides.add_slide(TMPL.slide_layout)
+    for ph in list(s.placeholders):
+        ph._element.getparent().remove(ph._element)
+    shapes = list(TMPL.shapes)
+    for shp in shapes[:4] + [shapes[-1]]:
+        s.shapes._spTree.append(copy.deepcopy(shp._element))
+    t, sub, _, tg, _ = list(s.shapes)
+    set_runs(t, [f"{num}  ", title])
+    set_runs(sub, [subtitle])
+    set_runs(tg, [tag])
+    s.notes_slide.notes_text_frame.text = notes
+    return s
+
+
+def text(slide, x, y, w, h, paras, anchor=MSO_ANCHOR.TOP, name=None):
+    """paras: list of (runs, opts); runs: list of (text, size, bold, color[, italic])."""
+    tb = slide.shapes.add_textbox(Inches(x), Inches(y), Inches(w), Inches(h))
+    if name:
+        tb.name = name
+    tf = tb.text_frame
+    tf.word_wrap = True
+    tf.margin_left = tf.margin_right = tf.margin_top = tf.margin_bottom = 0
+    tf.vertical_anchor = anchor
+    for i, (runs, opts) in enumerate(paras):
+        p = tf.paragraphs[0] if i == 0 else tf.add_paragraph()
+        p.alignment = opts.get("align", PP_ALIGN.LEFT)
+        if "after" in opts:
+            p.space_after = Pt(opts["after"])
+        for run in runs:
+            tx, size, bold, color = run[:4]
+            r = p.add_run()
+            r.text = tx
+            f = r.font
+            f.name, f.size, f.bold, f.color.rgb = "Calibri", Pt(size), bold, color
+            if len(run) > 4:
+                f.italic = run[4]
+    return tb
+
+
+def box(slide, x, y, w, h, fill, shape=MSO_SHAPE.RECTANGLE, line=None, name=None):
+    b = slide.shapes.add_shape(shape, Inches(x), Inches(y), Inches(w), Inches(h))
+    if name:
+        b.name = name
+    b.fill.solid()
+    b.fill.fore_color.rgb = fill
+    if line is None:
+        b.line.fill.background()
+    else:
+        b.line.color.rgb = line
+        b.line.width = Pt(1)
+    b.shadow.inherit = False
+    if shape == MSO_SHAPE.ROUNDED_RECTANGLE:
+        b.adjustments[0] = 0.08
+    return b
+
+
+def numbered(slide, x, y, n, fill=NAVY):
+    c = box(slide, x, y, 0.42, 0.42, fill, MSO_SHAPE.OVAL)
+    tf = c.text_frame
+    tf.margin_left = tf.margin_right = tf.margin_top = tf.margin_bottom = 0
+    p = tf.paragraphs[0]
+    p.alignment = PP_ALIGN.CENTER
+    r = p.add_run()
+    r.text = str(n)
+    r.font.name, r.font.size, r.font.bold, r.font.color.rgb = "Calibri", Pt(14), True, WHITE
+    tf.vertical_anchor = MSO_ANCHOR.MIDDLE
+    return c
+
+
+def callout(slide, x, y, w, h, label, body, fill=NAVY, label_col=ORANGE, size=15):
+    box(slide, x, y, w, h, fill)
+    text(slide, x + 0.25, y, w - 0.5, h, [([(label, size, True, label_col), (body, size, False, WHITE)], {})],
+         anchor=MSO_ANCHOR.MIDDLE)
+
+
+def table(slide, x, y, w, h, rows, col_w, cell_fill=None, size=14, first_col_bold=True):
+    """rows[0] is the header. cell_fill(r, c, value) -> (fill, bold, color) or None."""
+    nr, nc = len(rows), len(rows[0])
+    t = slide.shapes.add_table(nr, nc, Inches(x), Inches(y), Inches(w), Inches(h)).table
+    for c, cw in enumerate(col_w):
+        t.columns[c].width = Inches(cw)
+    for r in range(nr):
+        t.rows[r].height = Inches(h / nr)
+        for c in range(nc):
+            cell = t.cell(r, c)
+            cell.margin_left = cell.margin_right = Inches(0.08)
+            cell.margin_top = cell.margin_bottom = Inches(0.02)
+            cell.vertical_anchor = MSO_ANCHOR.MIDDLE
+            val = rows[r][c]
+            fill, bold, color = (NAVY, True, WHITE) if r == 0 else (WHITE if r % 2 else TINT, c == 0 and first_col_bold, INK if c else NAVY)
+            if r > 0 and c > 0 and cell_fill:
+                got = cell_fill(r, c, val)
+                if got:
+                    fill, bold, color = got
+            cell.fill.solid()
+            cell.fill.fore_color.rgb = fill
+            tf = cell.text_frame
+            tf.word_wrap = True
+            p = tf.paragraphs[0]
+            p.alignment = PP_ALIGN.LEFT if c == 0 else PP_ALIGN.CENTER
+            run = p.add_run()
+            run.text = val
+            run.font.name, run.font.size, run.font.bold, run.font.color.rgb = "Calibri", Pt(size), bold, color
+    return t
+
+
+def picture(slide, path, x, y, w=None, h=None, name=None, alt=""):
+    pic = slide.shapes.add_picture(path, Inches(x), Inches(y), Inches(w) if w else None, Inches(h) if h else None)
+    if name:
+        pic.name = name
+    pic._element.nvPicPr.cNvPr.set("descr", alt)
+    return pic
+
+
+def caption(slide, x, y, w, s):
+    text(slide, x, y, w, 0.28, [([(s, 10, False, GREY)], {})])
+
+
+# ------------------------------------------------------------------------------------ edit kept slides
+s1 = old[0]
+find_text(s1, "Final Project Proposal").text_frame.paragraphs[0].runs[0].text = "Final Presentation, MECE 4990"
+sub = find_text(s1, "Classical control")
+set_runs(sub, ["Classical control and reinforcement learning, tested on one simulated drone in MuJoCo"])
+s1.notes_slide.notes_text_frame.text = (
+    "I compared four ways of controlling a drone, from textbook controllers to reinforcement learning, and found out "
+    "which still fly when the drone isn't what the controller thinks it is, and how far ahead each needs to see.")
+
+fleet = old[2]
+set_runs(shape_named(fleet, "Text 0"), ["1  "])
+fleet.notes_slide.notes_text_frame.text = (
+    "Real fleets like Zipline carry a different payload every flight, motors wear and the weather changes, so the "
+    "drone is rarely the one its controller was designed for. So I made ours wrong on purpose: heavier payload, a "
+    "weakened motor, motor lag, sensor delay and wind, each stepped up until every controller broke.")
+
+for slide, num, tag in ((old[3], "2  ", "Controllers 1–2 of 4"), (old[4], "3  ", "Controllers 3–4 of 4")):
+    set_runs(shape_named(slide, "Text 0"), [num])
+    set_runs(find_text(slide, "Controllers"), [tag])
+
+course = old[7]
+set_runs(shape_named(course, "Text 0"), ["4  "])
+set_runs(find_text(course, "Plan"), ["Setup"])
+fair = find_text(course, "Same information")
+set_runs(fair, ["Same information and score for all; LQR matched to the geometric controller's response; "
+                "10 to 20 seeded runs per setting."])
+
+work = old[9]
+set_runs(shape_named(work, "Text 0"), ["5  ", "How We Built It"])
+set_runs(shape_named(work, "Text 0", 1), ["Claude Code, HW7/HW8 process: spec first, tests by a separate agent, "
+                                          "a fresh agent reviews every stage"])
+why = find_text(work, "Why:")
+set_runs(why, ["In practice:  ", "6 stages, 173 tests, and 12 failures logged with evidence before any fix. Bugs here "
+               "don't crash anything: a wall that isn't solid still gives a result, just a wrong one."])
+work.notes_slide.notes_text_frame.text = (
+    "This is how I built it, with the HW7 and HW8 process. The spec, with every check and tolerance, came first. One "
+    "agent wrote the code and a separate agent wrote the tests from the spec without seeing the code. A fresh agent "
+    "reviewed every stage before it was committed, and I checked the results myself. Six stages, 173 tests, and every "
+    "failure written down with evidence before fixing it. That mattered, because these bugs don't crash.")
+
+closing = old[11]
+set_runs(find_text(closing, "The question"), ["The answer"])
+set_runs(find_text(closing, "What we'll deliver"), ["What we found"])
+found = find_text(closing, "Breaking point")
+paras = found.text_frame.paragraphs
+for p, t in zip(paras, ["Drone wrong: PPO with memory holds up best",
+                        "Fast and precise: the geometric controller wins",
+                        "Seeing ahead: about 1 s of warning; weather only matters at speed"]):
+    p.runs[0].text = t
+    for extra in p.runs[1:]:
+        extra.text = ""
+closing.notes_slide.notes_text_frame.text = (
+    "So, which controller holds up when the drone is wrong? PPO with memory, by a clear margin. But when the drone is "
+    "right and the task is fast and precise, the geometric controller wins. And every controller needs about a "
+    "second of warning; weather only starts to matter once speed takes that away. Thank you.")
+
+# ------------------------------------------------------------------------------------------ new slides
+# 6  What the checks caught
+s = new_slide(6, "What the Checks Caught", "Every stage's review found something, and none of these crashed the code",
+              "Agentic workflow",
+              "Here's what that process caught. The controllers read the state one step late; the review agent "
+              "traced it. The motor lag model blew up during training. The review agent noticed PPO flew through the "
+              "opening turned 40 degrees, which halved its clearance; fixing that doubled its wind limit. The wall I "
+              "moved for the hidden openings wasn't actually solid: a blind drone 'passed' 44 cm off-centre. And the "
+              "shared planner blew up to 15 metres, which I only spotted because all six controllers failed on "
+              "exactly the same runs. Reviewers also caught me overstating results three times.")
+rows = [["What went wrong", "How it showed up", "What caught it"],
+        ["Controllers read the drone's state one step late", "Free-fall check slightly off",
+         "Review agent, stage 1"],
+        ["Motor-lag model blew up for very short lags", "Infinite thrust mid-training", "Smoke test, stage 4"],
+        ["PPO flew the opening turned 40°", "Half the clearance; wind limit only 3 m/s",
+         "Review agent, stage 4 (fixed: 6 m/s)"],
+        ["The moved wall wasn't solid", "A blind drone \"passed\" 44 cm off-centre", "My check of first results"],
+        ["Shared planner blew up to 15 m", "All six controllers failed on the same runs", "Pattern too clean, stage 5"]]
+table(s, 0.5, 1.45, 12.33, 3.75, rows, [4.3, 4.5, 3.53], size=15)
+callout(s, 0.5, 5.5, 12.33, 1.2, "Plus:  ",
+        "reviewers caught me overstating results three times, such as \"best of all six\" and a clearance figure "
+        "applied to the wrong axis. Each correction is in the log.")
+
+# 7  Breaking points
+s = new_slide(7, "Results: When the Drone Is Wrong",
+              "How much of each fault a controller survives before most of its runs fail (higher is better)",
+              "Results 1 of 3",
+              "First result: the faults. Each number is how much of a fault a controller survives before more than "
+              "half its runs fail, so higher is better. The classical controllers sag under payload because they "
+              "trust their model. MPPI, which plans ahead, handles timing faults best. And PPO trained with memory "
+              "is never the worst and tops or ties four of the five faults. Fixing PPO's heading doubled its wind "
+              "limit.")
+best = {1: {4, 5, 6}, 2: {4, 6}, 3: {3, 6}, 4: {3}, 5: {1, 2, 4, 6}}
+rows = [["Fault", "Geometric", "LQR", "MPPI", "PPO one drone", "PPO many drones", "PPO memory"],
+        ["Extra payload", "20%", "20%", "20%", "75%", "75%", "75%"],
+        ["Motor 1 thrust lost", "50%", "50%", "30%", "never", "40%", "never"],
+        ["Motor lag", "0.08 s", "0.08 s", "0.16 s", "0.06 s", "0.12 s", "0.16 s"],
+        ["Sensor delay", "0.06 s", "0.04 s", "0.12 s", "0.06 s", "0.06 s", "0.08 s"],
+        ["Crosswind", "6 m/s", "6 m/s", "4 m/s", "6 m/s", "4 m/s", "6 m/s"]]
+table(s, 0.5, 1.45, 12.33, 3.1, rows, [2.6, 1.55, 1.45, 1.45, 1.75, 1.83, 1.7], size=15,
+      cell_fill=lambda r, c, v: (GOOD, True, NAVY) if c in best[r] else None)
+caption(s, 0.5, 4.62, 12.33, "Shaded = best in its row. \"never\" = still flying with 60% of the motor's thrust "
+        "lost. 10 seeded runs per level; PPO's payload limit is its thrust cap, not what it learned.")
+for i, (head, body) in enumerate([("PPO with memory", "never the worst; best or joint-best on 4 of 5 faults"),
+                                  ("MPPI", "best with timing faults: survives 0.16 s lag and 0.12 s delay"),
+                                  ("Fixing PPO's heading", "it flew 40° sideways; fixed, its wind limit doubled")]):
+    x = 0.5 + i * 4.18
+    box(s, x, 5.2, 3.97, 1.35, TINT, MSO_SHAPE.ROUNDED_RECTANGLE)
+    text(s, x + 0.25, 5.2, 3.5, 1.35, [([(head, 17, True, NAVY)], {"after": 4}), ([(body, 14, False, INK)], {})],
+         anchor=MSO_ANCHOR.MIDDLE)
+
+# 8  How far ahead it must see
+s = new_slide(8, "How Far Ahead It Must See",
+              "The opening is hidden in a new place every run; the drone only learns where once its camera sees it",
+              "Results 2 of 3",
+              "Second: how far ahead does each controller need to see? Each run hides the opening somewhere new, and "
+              "a simulated stereo camera, modelled on a real RealSense, only sees it within a set distance. Below "
+              "about a metre everyone hits the wall; from about one and a half to two metres everyone gets through. "
+              "That's about one second of warning. I then added weather from published sensor data: rain, fog, smoke, "
+              "night. On this slow course it made no difference at all; every controller passed every run.")
+picture(s, f"{RES}/preview.png", 0.5, 1.5, w=7.7, alt="Success rate against preview distance for six controllers")
+caption(s, 0.5, 5.47, 7.7, "Our results: success against how far ahead the drone can see, 20 runs per distance, "
+        "Wilson 95% bands")
+callout(s, 0.5, 5.9, 12.33, 0.85, "Why weather didn't matter:  ",
+        "published sensor data says even dense fog leaves a small drone's stereo camera about 4 m of sight. Weather "
+        "adds noise, not blindness.", size=14)
+text(s, 8.6, 1.5, 4.2, 1.6, [([("1.5–2 m", 44, True, BLUE)], {}),
+                              ([("of sight is enough at 1.4 m/s: about one second of warning", 15, False, INK)], {})])
+text(s, 8.6, 3.15, 4.2, 1.6, [([("120 / 120", 44, True, BLUE)], {}),
+                              ([("weather runs passed per controller: on the slow course weather never mattered",
+                                 15, False, INK)], {})])
+text(s, 8.6, 4.8, 4.2, 0.8, [([("Below 1 m the planner, not the controller, sets the limit. MPPI and memory PPO "
+                                 "need the most warning.", 13, False, GREY, True)], {})])
+
+# 9  Course B
+s = new_slide(9, "Course B: Faster and Harder",
+              "Three hidden openings 4 m apart, flown at 1.5 to 4.5 m/s with the same camera and weather",
+              "Results 3 of 3",
+              "Because the first course was too easy for weather to matter, I built a harder one: three walls, each "
+              "with its own hidden opening, up to a metre apart sideways, flown at a constant speed from 1.5 up to "
+              "4.5 metres per second, which is the range of published narrow-gap flights. Same camera, filter and "
+              "planner. The PPO policies were retrained for these speeds.")
+picture(s, f"{RES}/course_b_render.png", 0.5, 1.45, w=8.2,
+        alt="Course B in MuJoCo: three walls with offset openings and the drone's flown path")
+caption(s, 0.5, 5.55, 8.2, "Our MuJoCo render: geometric controller at 3.5 m/s; flown path orange, path ahead faded")
+callout(s, 0.5, 5.9, 12.33, 0.85, "Why:  ",
+        "the first course left about a second of warning even in smoke, so nothing could fail for lack of sight. At "
+        "speed, that second disappears.", size=14)
+for i, (head, body) in enumerate([("Three hidden openings", "up to 1 m apart sideways, only 4 m apart along the path"),
+                                  ("1.5 to 4.5 m/s", "published narrow-gap drone flights reach 3–5 m/s"),
+                                  ("Same camera and weather", "PPO retrained for speeds up to 5 m/s")]):
+    y = 1.55 + i * 1.45
+    numbered(s, 9.05, y, i + 1)
+    text(s, 9.6, y - 0.02, 3.25, 1.3, [([(head, 17, True, NAVY)], {"after": 3}), ([(body, 14, False, INK)], {})])
+
+# 10  Speed and weather now matter
+s = new_slide(10, "Speed and Weather Now Matter", "Runs out of 20 that cleared all three walls (higher is better)",
+              "Results 3 of 3",
+              "And now speed and weather matter. At 1.5 metres per second everyone clears all three walls. By 3.5 "
+              "only the geometric controller clears every run, and at 4.5 MPPI and two of the PPOs collapse. Smoke "
+              "and night leave only two and a half to three metres of sight, under the three to four metres needed at "
+              "this speed, so weather now decides outcomes.")
+rows = [["Controller", "1.5 m/s", "2.5 m/s", "3.5 m/s", "4.5 m/s", "Smoke, 3.5", "Night, 3.5", "Sight needed"],
+        ["Geometric", "20", "20", "20", "20", "11", "12", "3 m"],
+        ["LQR", "20", "20", "14", "16", "7", "10", "4 m"],
+        ["PPO one drone", "20", "18", "11", "15", "2", "11", "4 m"],
+        ["PPO memory", "20", "17", "13", "0", "1", "3", "4 m"],
+        ["MPPI", "20", "20", "9", "1", "0", "0", "never"],
+        ["PPO many drones", "20", "13", "9", "0", "0", "7", "never"]]
+
+
+def speed_fill(r, c, v):
+    if v.isdigit():
+        n = int(v)
+        if n == 20:
+            return GOOD, True, NAVY
+        if n <= 5:
+            return BAD, True, RUST
+    if v == "never":
+        return BAD, True, RUST
+    return None
+
+
+table(s, 0.5, 1.45, 12.33, 3.4, rows, [2.45, 1.3, 1.3, 1.3, 1.3, 1.5, 1.5, 1.68], size=15, cell_fill=speed_fill)
+caption(s, 0.5, 4.92, 12.33, "Sight needed at 3.5 m/s, perfect sensor. It can't exceed 4 m here: the walls are 4 m "
+        "apart and the planner aims at the next wall.")
+callout(s, 0.5, 5.4, 6.0, 1.3, "Speed:  ", "only geometric clears every wall at every speed.", size=15)
+callout(s, 6.83, 5.4, 6.0, 1.3, "Weather:  ", "smoke and night (2.5–3 m of sight) now decide who gets through.",
+        size=15)
+
+# 11  The trade-off
+s = new_slide(11, "The Trade-Off", "No controller wins both tests", "Takeaway",
+              "So the headline is a trade-off. When the drone is wrong, PPO with memory is the one to have: it never "
+              "broke even with 60 percent of a motor's thrust gone. But on the fast course it scored zero at 4.5 "
+              "metres per second, because it hits its thrust limit on the hard start. The geometric controller is the "
+              "opposite: perfect at every speed, but it trusts its model, so 20 percent extra payload is enough to "
+              "make it fail. For a fleet, that argues for training with memory and keeping exact physics for fast, "
+              "precise flying.")
+for i, (head, who, wins, cost) in enumerate([
+        ("When the drone is wrong", "PPO with memory",
+         ["Still flying with 60% of a motor's thrust lost", "Carries 75% extra payload, survives 6 m/s wind"],
+         "But: 0/20 at 4.5 m/s. It hits its thrust cap on the hard start ramp."),
+        ("When the task is fast", "Geometric controller",
+         ["20/20 at every speed up to 4.5 m/s", "Tilts 53° with thrust to spare; misses by under 10 cm"],
+         "But: fails at 20% extra payload. It trusts its model of the drone.")]):
+    x = 0.5 + i * 6.33
+    box(s, x, 1.45, 6.0, 0.55, NAVY if i == 0 else BLUE)
+    text(s, x + 0.25, 1.45, 5.5, 0.55, [([(head, 17, True, WHITE)], {})], anchor=MSO_ANCHOR.MIDDLE)
+    box(s, x, 2.0, 6.0, 3.15, TINT)
+    paras = [([(who, 28, True, NAVY)], {"after": 8})]
+    paras += [([(w, 16, False, INK)], {"after": 6}) for w in wins]
+    paras += [([(cost, 16, True, RUST)], {"after": 0})]
+    text(s, x + 0.3, 2.2, 5.4, 2.85, paras)
+callout(s, 0.5, 5.45, 12.33, 1.25, "For a fleet:  ",
+        "train on many drones with memory to survive faults, and keep an exact-physics controller for fast, precise "
+        "flying.", size=16)
+
+# 12  Limits
+s = new_slide(12, "What We Can't Claim Yet", "Honest limits, and what comes next", "Limits",
+              "What I can't claim yet. The drone knows exactly where it is, and its camera ignores tilt. On course B "
+              "seeing past four metres can't help, by design. The fault runs differ only by a small start offset, so "
+              "the error bars there overstate the certainty. Two of the fast PPO policies are the best of four "
+              "attempts and just miss their precision bar. There's no second simulator yet. And the general AI "
+              "models, Fable and Astra, are designed into the experiment as a navigator but not run yet: that needs "
+              "API access, and it's the next step.")
+cards = [("Perfect self-knowledge", "The drone knows its true position; the camera ignores tilt and field of view."),
+         ("Sight capped at 4 m", "On course B the walls are 4 m apart and the planner aims only at the next one."),
+         ("Fault runs are near-copies", "Only a 5 cm start offset varies, so those error bars overstate certainty."),
+         ("Two fast PPOs: best of four", "They miss their precision bar by 0.56\u00a0cm and 0.02\u00a0mm."),
+         ("One simulator", "The planned second simulator is not done yet."),
+         ("Next: general AI models", "Fable 5.2 and GPT-6 Astra as the navigator on course B; needs API access.")]
+for i, (head, body) in enumerate(cards):
+    x, y = 0.5 + (i % 3) * 4.18, 1.55 + (i // 3) * 2.55
+    nxt = i == 5
+    box(s, x, y, 3.97, 2.25, NAVY if nxt else TINT, MSO_SHAPE.ROUNDED_RECTANGLE)
+    text(s, x + 0.3, y, 3.4, 2.25,
+         [([(head, 19, True, ORANGE if nxt else NAVY)], {"after": 10}), ([(body, 16, False, WHITE if nxt else INK)], {})],
+         anchor=MSO_ANCHOR.MIDDLE)
+
+# ----------------------------------------------------------------------------------- order and delete
+new = list(prs.slides)[len(old):]
+order = [old[0], old[2], old[3], old[4], old[7], old[9]] + new + [old[11]] + old[12:]
+keep = {id(x) for x in order}
+lst = prs.slides._sldIdLst
+ids = {id(sl): el for sl, el in zip(prs.slides, list(lst))}
+for sl, el in list(zip(prs.slides, list(lst))):
+    if id(sl) not in keep:
+        prs.part.drop_rel(el.rId)
+for el in list(lst):
+    lst.remove(el)
+for sl in order:
+    lst.append(ids[id(sl)])
+prs.save(OUT)
+
+# the proposal deck's package never declared .jpg; PowerPoint tolerates it, strict readers don't
+import shutil
+import zipfile
+tmp = OUT + ".tmp"
+with zipfile.ZipFile(OUT) as zi, zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED) as zo:
+    for item in zi.infolist():
+        data = zi.read(item.filename)
+        if item.filename == "[Content_Types].xml" and b'Extension="jpg"' not in data:
+            data = data.replace(b"<Default ", b'<Default Extension="jpg" ContentType="image/jpeg"/><Default ', 1)
+        zo.writestr(item, data)
+shutil.move(tmp, OUT)
+print("saved", OUT, "slides:", len(order))
