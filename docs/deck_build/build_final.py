@@ -174,7 +174,7 @@ set_runs(shape_named(fleet, "Text 0"), ["1  "])
 fleet.notes_slide.notes_text_frame.text = (
     "Real fleets like Zipline carry a different payload every flight, motors wear and the weather changes, so the "
     "drone is rarely the one its controller was designed for. So I made ours wrong on purpose: heavier payload, a "
-    "weakened motor, motor lag, sensor delay and wind, each stepped up until every controller broke.")
+    "weakened motor, motor lag, sensor delay and wind, each stepped up until it broke or reached the largest level tested.")
 
 for slide, num, tag in ((old[3], "2  ", "Controllers 1–2 of 4"), (old[4], "3  ", "Controllers 3–4 of 4")):
     set_runs(shape_named(slide, "Text 0"), [num])
@@ -212,7 +212,7 @@ for p, t in zip(paras, ["Drone wrong: PPO with memory holds up best",
     for extra in p.runs[1:]:
         extra.text = ""
 closing.notes_slide.notes_text_frame.text = (
-    "So, which controller holds up when the drone is wrong? PPO with memory, by a clear margin. But when the drone is "
+    "So, which controller holds up when the drone is wrong? PPO with memory. But when the drone is "
     "right and the task is fast and precise, the geometric controller wins. And every controller needs about a "
     "second of warning; weather only starts to matter once speed takes that away. Thank you.")
 
@@ -231,7 +231,7 @@ s = NEW["checks"] = new_slide(7, "What the Checks Caught", "Every stage's review
 rows = [["Bug", "What went wrong", "Fix"],
         ["Controllers steered late", "Used the drone's state from 2 ms ago", "Read the state first"],
         ["Motor-lag model blew up", "Unstable for lags under 1 ms", "Exact formula"],
-        ["PPO flew turned 40°", "No heading in its reward: half the clearance", "Heading reward: wind 3 → 6 m/s"],
+        ["PPO flew turned 40°", "No heading in its reward: half the clearance", "Heading reward: one-drone PPO wind 3 → 6 m/s"],
         ["Moved wall wasn't solid", "Collision map still had the old wall", "Rebuild the map"],
         ["Path planner swung 15 m", "One bad night frame, re-planned every frame", "Filter + swerve limit"]]
 table(s, 0.5, 1.45, 12.33, 4.1, rows, [3.6, 5.1, 3.63], size=17, left_cols=(0, 1, 2))
@@ -260,8 +260,8 @@ table(s, 0.5, 1.45, 12.33, 3.4, rows, [1.75, 3.2, 1.15, 1.0, 1.0, 1.35, 1.48, 1.
 caption(s, 0.5, 4.92, 12.33, "Shaded = best in its row. \"never\" = still flying at the largest loss tested (60%). "
         " 10 seeded runs per level; PPO's payload limit is its thrust cap, not what it learned.")
 for i, (head, body) in enumerate([("PPO with memory", "never the worst; best or joint-best on 4 of 5 faults"),
-                                  ("MPPI", "best with timing faults: survives 0.16 s lag and 0.12 s delay"),
-                                  ("Fixing PPO's heading", "it flew 40° sideways; fixed, its wind limit doubled")]):
+                                  ("MPPI", "last to break on timing faults: fails only at 0.16 s lag, 0.12 s delay"),
+                                  ("Fixing PPO's heading", "it flew 40° sideways; fixed, one-drone PPO's wind limit went 3 → 6 m/s")]):
     x = 0.5 + i * 4.18
     box(s, x, 5.35, 3.97, 1.3, TINT, MSO_SHAPE.ROUNDED_RECTANGLE)
     text(s, x + 0.25, 5.35, 3.5, 1.3, [([(head, 17, True, NAVY)], {"after": 4}), ([(body, 14, False, INK)], {})],
@@ -274,21 +274,21 @@ s = NEW["preview"] = new_slide(10, "Course A: How Far Ahead It Must See",
               "Second: how far ahead does each controller need to see? Each run hides the opening somewhere new, and "
               "a simulated stereo camera, modelled on a real RealSense, only sees it within a set distance. Below "
               "about a metre everyone hits the wall; from about one and a half to two metres everyone gets through. "
-              "That's about one second of warning. I then added weather from published sensor data: rain, fog, smoke, "
+              "That's one to two seconds of warning. I then added weather from published sensor data: rain, fog, smoke, "
               "night. On this slow course it made no difference at all; every controller passed every run.")
 picture(s, f"{RES}/preview.png", 0.5, 1.5, w=7.7, alt="Success rate against preview distance for six controllers")
 caption(s, 0.5, 5.47, 7.7, "Our results: success against how far ahead the drone can see, 20 runs per distance, "
         "Wilson 95% bands")
 callout(s, 0.5, 5.9, 12.33, 0.85, "Why weather didn't matter:  ",
-        "published sensor data says even dense fog leaves a small drone's stereo camera about 4 m of sight. Weather "
+        "even smoke, our worst level, leaves about 2.5 m of sight (about 1.8 s), more than any controller needed. Weather "
         "adds noise, not blindness.", size=14)
-text(s, 8.6, 1.5, 4.2, 1.6, [([("1.5–2 m", 44, True, BLUE)], {}),
-                              ([("of sight is enough at 1.4 m/s: about one second of warning", 15, False, INK)], {})])
+text(s, 8.6, 1.5, 4.2, 1.6, [([("1.5–3 m", 44, True, BLUE)], {}),
+                              ([("of sight is enough at 1.4 m/s: one to two seconds of warning", 15, False, INK)], {})])
 text(s, 8.6, 3.15, 4.2, 1.6, [([("120 / 120", 44, True, BLUE)], {}),
                               ([("weather runs passed per controller: on the slow course weather never mattered",
                                  15, False, INK)], {})])
-text(s, 8.6, 4.8, 4.2, 0.8, [([("Below 1 m the planner, not the controller, sets the limit. MPPI and memory PPO "
-                                 "need the most warning.", 13, False, GREY, True)], {})])
+text(s, 8.6, 4.8, 4.2, 0.8, [([("Below 1 m the planner, not the controller, sets the limit. MPPI, many-drones and "
+                                 "memory PPO need the most warning.", 13, False, GREY, True)], {})])
 
 # 9  Course B
 s = NEW["courseb"] = new_slide(11, "Course B: When the Job Gets Hard",
@@ -302,7 +302,7 @@ picture(s, f"{RES}/course_b_render.png", 0.5, 1.45, w=8.2,
         alt="Course B in MuJoCo: three walls with offset openings and the drone's flown path")
 caption(s, 0.5, 5.55, 8.2, "Our MuJoCo render: geometric controller at 3.5 m/s; flown path orange, path ahead faded")
 callout(s, 0.5, 5.9, 12.33, 0.85, "Why:  ",
-        "the first course left about a second of warning even in smoke, so nothing could fail for lack of sight. At "
+        "the first course left almost two seconds of warning even in smoke, so nothing could fail for lack of sight. At "
         "speed, that second disappears.", size=14)
 for i, (head, body) in enumerate([("Three hidden openings", "up to 1 m apart sideways, only 4 m apart along the path"),
                                   ("1.5 to 4.5 m/s", "published narrow-gap drone flights reach 3–5 m/s"),
@@ -388,7 +388,7 @@ s = NEW["trade"] = new_slide(14, "The Trade-Off", "No controller wins both tests
               "precise flying.")
 for i, (head, who, wins, cost) in enumerate([
         ("When the drone is wrong", "PPO with memory",
-         ["Still flying with 60% of a motor's thrust lost", "Carries 75% extra payload, survives 6 m/s wind"],
+         ["Still flying with 60% of a motor's thrust lost", "Best or joint-best on 4 of 5 faults, never the worst"],
          "But: 0/20 at 4.5 m/s. It hits its thrust cap on the hard start ramp."),
         ("When the task is fast", "Geometric controller",
          ["20/20 at every speed up to 4.5 m/s", "Tilts 53° with thrust to spare; misses by under 10 cm"],
@@ -403,7 +403,7 @@ for i, (head, who, wins, cost) in enumerate([
     text(s, x + 0.3, 2.2, 5.4, 2.85, paras)
 callout(s, 0.5, 5.45, 12.33, 1.25, "For a fleet:  ",
         "train on many drones with memory to survive faults, and keep an exact-physics controller for fast, precise "
-        "flying.", size=16)
+        "flying. Partly our setup: PPO's thrust was capped at 1.6× hover.", size=15)
 
 # 12  Limits
 s = NEW["limits"] = new_slide(16, "What We Can't Claim Yet", "Honest limits, and what comes next", "Limits",
@@ -416,9 +416,9 @@ s = NEW["limits"] = new_slide(16, "What We Can't Claim Yet", "Honest limits, and
 cards = [("Perfect self-knowledge", "The drone knows its true position; the camera ignores tilt and field of view."),
          ("Sight capped at 4 m", "On course B the walls are 4 m apart and the planner aims only at the next one."),
          ("Fault runs are near-copies", "Only a 5 cm start offset varies, so those error bars overstate certainty."),
-         ("Two fast PPOs: best of four", "They miss their precision bar by 0.56\u00a0cm and 0.02\u00a0mm."),
+         ("Two fast PPOs: best of four", "They narrowly miss the precision bar I set before training."),
          ("One simulator", "The planned second simulator is not done yet."),
-         ("Next: general AI models", "Fable 5.2 and GPT-6 Astra as the navigator on course B; needs API access.")]
+         ("Next: general AI models", "The proposal's AI-model navigator experiment wasn't run; it needs API access.")]
 for i, (head, body) in enumerate(cards):
     x, y = 0.5 + (i % 3) * 4.18, 1.55 + (i // 3) * 2.55
     nxt = i == 5
@@ -429,14 +429,14 @@ for i, (head, body) in enumerate(cards):
 
 # 4  Three versions of PPO
 s = NEW["versions"] = new_slide(4, "Three Versions of PPO",
-              "Same network and reward; what changes is what it practises on and what it can see", "Controllers: PPO",
+              "Same algorithm and reward terms; what changes is what it practises on and what it can see", "Controllers: PPO",
               "PPO came in three versions. The one-drone version practises only on the normal drone. The many-drones "
               "version practises on a different, randomly faulty drone every flight: heavier, a weak motor, lag, "
               "delay, wind, each switched on half the time. It has to find one way of flying that works for all of "
               "them, without knowing which one it's in. The memory version practises on the same faulty drones but "
               "also sees its last half second of readings, so it can work out how this particular drone is "
               "responding, say that one motor is weak, and adjust mid-flight, a bit like a pilot feeling a heavy "
-              "drone. That's why it ends up the most robust.")
+              "drone. That's the idea behind it.")
 versions = [
     ("PPO one drone", NAVY, "the normal drone only, on random practice paths",
      "where it is against the path, right now",
@@ -466,7 +466,7 @@ s = NEW["courses"] = new_slide(5, "The Two Courses",
               "Course A asks: is the drone wrong? Course B asks: is the job hard? Both test sight and weather",
               "Setup",
               "We flew two courses. Course A has one wall, flown at about 1.4 metres per second. For the fault tests "
-              "the opening sits in the centre and the drone flies through gusty wind. For the sight and weather tests "
+              "the opening sits in the centre and one fault is turned up at a time. For the sight and weather tests "
               "the opening is moved to a random place every run, so the drone has to see it before it can aim. "
               "Course B is the harder one: three walls four metres apart, each opening placed at random every run, so "
               "it becomes a slalom, flown at 1.5 up to 4.5 metres per second. A flight fails if it hits the ground or "
@@ -479,7 +479,7 @@ picture(s, f"{RES}/course_b_render.png", 6.83, 1.45, w=6.0, h=3.0,
 caption(s, 0.5, 4.5, 6.0, "Course A in MuJoCo (our render)")
 caption(s, 6.83, 4.5, 6.0, "Course B, one random layout (our render); flown path orange")
 for x, head, lines in ((0.5, "Course A, is the drone wrong? One wall, 1.4 m/s",
-                        [("Fault tests:  ", "opening fixed in the centre, gusty wind"),
+                        [("Fault tests:  ", "opening fixed in the centre, one fault at a time"),
                          ("Sight and weather tests:  ", "opening placed at random every run (up to 0.5 m sideways, "
                           "0.2 m up or down)")]),
                        (6.83, "Course B, is the job hard? Three walls, 1.5–4.5 m/s",
@@ -515,7 +515,7 @@ table(s, 0.5, 1.45, 12.33, 3.4, rows, [1.75, 3.2, 1.15, 1.0, 1.0, 1.35, 1.48, 1.
       ((WHITE if r % 2 else TINT), False, GREY) if c == 1 else None)
 caption(s, 0.5, 4.92, 12.33, "Shaded = best in its row. The next level tested is where the first run failed. ≥ = no "
         "run failed at any level tested. *MPPI lost a run at the smallest motor loss tested (10%, 1.3 N).")
-for i, (big, label) in enumerate([("5×", "more payload than the classical controllers, with no run lost (every PPO)"),
+for i, (big, label) in enumerate([("5×", "more payload than the model-based controllers, with no run lost (every PPO)"),
                                   ("7.8 N", "of motor 1's 13 N gone, and PPO one drone and memory never lost a run"),
                                   ("0.12 s", "of motor lag with no run lost: MPPI and PPO memory, twice the classical")]):
     x = 0.5 + i * 4.18
@@ -538,7 +538,7 @@ ideas = [("Let it see the path ahead", "It reacts to where the path is now; the 
          ("Raise its thrust limit", "Capped at 1.6× hover thrust; memory PPO failed at 4.5 m/s by hitting it."),
          ("Reward precision where it counts", "Score the miss at each wall, and practise on fast slaloms, not gentle "
           "random paths."),
-         ("Fine-tune, and train several seeds", "Fine-tuning beat starting over; retrains varied by up to 3.5 cm.")]
+         ("Fine-tune, and train several seeds", "Fine-tuning helped two of three; attempts varied by up to 3.5 cm.")]
 for i, (head, body) in enumerate(ideas):
     x, y = 0.5 + (i % 2) * 4.18, 1.5 + (i // 2) * 2.0
     numbered(s, x, y + 0.05, i + 1)
