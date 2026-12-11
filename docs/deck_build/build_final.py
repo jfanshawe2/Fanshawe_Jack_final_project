@@ -349,8 +349,18 @@ callout(s, 0.5, 5.4, 6.0, 1.3, "Speed:  ", "only geometric clears every wall at 
 callout(s, 6.83, 5.4, 6.0, 1.3, "Weather:  ", "smoke and night (2.5–3 m of sight) now decide who gets through.",
         size=15)
 
+# 13  Course B video: same openings, six controllers
+s = NEW["video"] = new_slide(13, "Course B: Same Openings, Six Controllers",
+              "One random layout (seed 6) at 3.5 m/s in clear weather; flown path in orange", "Course B: job hard",
+              "Here's what that looks like. All six controllers fly exactly the same random openings at 3.5 metres per "
+              "second. Geometric, LQR and memory PPO get through all three walls. MPPI clips the second wall, and the "
+              "one-drone and many-drones PPOs hit the third, where the openings jump furthest sideways.")
+s.shapes.add_movie(f"{RES}/course_b_side_by_side.mp4", Inches(0.5), Inches(1.45), Inches(12.33), Inches(4.27),
+                   poster_frame_image=f"{RES}/course_b_side_by_side_poster.jpg", mime_type="video/mp4")
+caption(s, 0.5, 5.8, 12.33, "Click to play (11 s). Our MuJoCo runs, rendered by docs/deck_build/make_course_b_video.py.")
+
 # 13  Course B: where every run still succeeded
-s = NEW["bfirst"] = new_slide(13, "Course B: Where Every Run Still Succeeded",
+s = NEW["bfirst"] = new_slide(14, "Course B: Where Every Run Still Succeeded",
               "Each condition pushed alone from 1.5 m/s, clear weather, full sight, where every controller is perfect",
               "Course B: job hard",
               "The same strict table for course B: each condition pushed on its own from the easy baseline, 1.5 "
@@ -383,7 +393,7 @@ text(s, 0.8, 4.95, 11.8, 1.75, [
       "retraining it for speed cost precision", 14, False, INK)], {})])
 
 # 11  The trade-off
-s = NEW["trade"] = new_slide(14, "The Trade-Off", "No controller wins both tests", "Takeaway",
+s = NEW["trade"] = new_slide(15, "The Trade-Off", "No controller wins both tests", "Takeaway",
               "So the headline is a trade-off. When the drone is wrong, PPO with memory is the one to have: it never "
               "broke even with 60 percent of a motor's thrust gone. But on the fast course it scored zero at 4.5 "
               "metres per second, because it hits its thrust limit on the hard start. The geometric controller is the "
@@ -410,7 +420,7 @@ callout(s, 0.5, 5.45, 12.33, 1.25, "For a fleet:  ",
         "flying. Partly our setup: PPO's thrust was capped at 1.6× hover.", size=15)
 
 # 12  Limits
-s = NEW["limits"] = new_slide(16, "What We Can't Claim Yet", "The limits that matter most", "Limits",
+s = NEW["limits"] = new_slide(17, "What We Can't Claim Yet", "The limits that matter most", "Limits",
               "Three limits. The drone knows exactly where it is, and its camera ignores tilt, so a real drone would "
               "do worse. Everything is one simulator, so it isn't tested on real hardware. And I didn't run the "
               "general AI models as controllers: a drone needs a correction every few milliseconds, and an API call "
@@ -526,7 +536,7 @@ for i, (big, label) in enumerate([("5×", "more payload than the model-based con
          anchor=MSO_ANCHOR.MIDDLE)
 
 # 14  Closing the gap
-s = NEW["gap"] = new_slide(15, "Closing the Gap: Precise PPO at Speed", "What our results point to", "Next steps",
+s = NEW["gap"] = new_slide(16, "Closing the Gap: Precise PPO at Speed", "What our results point to", "Next steps",
               "How could PPO match the classical controllers at speed? Two quick fixes our results point to: raise "
               "its thrust limit, since memory PPO failed at 4.5 metres per second by hitting it, and practise on "
               "fast slaloms rather than gentle random paths. The most promising idea is to let the geometric "
@@ -548,7 +558,7 @@ text(s, 8.35, 1.5, 4.15, 3.75, [([("Most promising", 15, True, LBLUE)], {"after"
 
 # ----------------------------------------------------------------------------------- order and delete
 order = ([old[0], old[2], old[3], old[4], NEW["versions"], NEW["courses"], old[9]]
-         + [NEW[k] for k in ("checks", "faults", "lastlevel", "preview", "courseb", "speed", "bfirst", "trade", "gap",
+         + [NEW[k] for k in ("checks", "faults", "lastlevel", "preview", "courseb", "speed", "video", "bfirst", "trade", "gap",
                              "limits")] + [old[11]] + old[12:])
 keep = {id(x) for x in order}
 lst = prs.slides._sldIdLst
