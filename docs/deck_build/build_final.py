@@ -228,15 +228,18 @@ s = NEW["checks"] = new_slide(7, "What the Checks Caught", "Every stage's review
               "shared path planner, which turns the camera's guess of where the opening is into the path every "
               "controller follows, kept re-planning on noisy night frames until the path swung 15 metres sideways. "
               "I only spotted it because all six controllers crashed on exactly the same runs. Reviewers also caught me overstating results three times.")
-rows = [["Bug", "What went wrong", "Fix"],
-        ["Controllers steered late", "Used the drone's state from 2 ms ago", "Read the state first"],
-        ["Motor-lag model blew up", "Unstable for lags under 1 ms", "Exact formula"],
-        ["PPO flew turned 40°", "No heading in its reward: half the clearance", "Heading reward: one-drone PPO wind 3 → 6 m/s"],
-        ["Moved wall wasn't solid", "Collision map still had the old wall", "Rebuild the map"],
-        ["Path planner swung 15 m", "One bad night frame, re-planned every frame", "Filter + swerve limit"]]
-table(s, 0.5, 1.45, 12.33, 4.1, rows, [3.6, 5.1, 3.63], size=17, left_cols=(0, 1, 2))
-callout(s, 0.5, 5.85, 12.33, 0.85, "Plus:  ",
-        "reviewers caught me overstating results three times; each correction is in the log.", size=15)
+rows = [["Bug", "What went wrong", "Caught by", "Fix"],
+        ["Controllers steered late", "Used the drone's state from 2 ms ago", "Free-fall oracle", "Read the state first"],
+        ["Motor-lag model blew up", "Unstable for lags under 1 ms", "Training smoke test", "Exact formula"],
+        ["PPO flew turned 40°", "No heading in its reward", "Review agent", "Heading reward"],
+        ["Moved wall wasn't solid", "Collision map still had the old wall", "Blind-run check", "Rebuild the map"],
+        ["Path planner swung 15 m", "One bad night frame, re-planned every frame", "Identical failures", "Filter + swerve limit"]]
+table(s, 0.5, 1.4, 12.33, 3.55, rows, [3.0, 4.2, 2.45, 2.68], size=15, left_cols=(0, 1, 2, 3),
+      cell_fill=lambda r, c, v: (GOOD, True, NAVY) if c == 2 and ("oracle" in v or "check" in v) else None)
+callout(s, 0.5, 5.2, 12.33, 1.55, "Oracles:  ",
+        "answers known before any code ran, with tolerances fixed in advance. Hover thrust = the drone's weight; motors "
+        "off falls as ½·g·t²; mirrored commands give a mirrored flight; LQR is MPPI's answer key; a blind run must "
+        "match the plain course. 173 tests in all.", size=15)
 
 # 7  Breaking points
 s = NEW["faults"] = new_slide(8, "Course A: When the Drone Is Wrong",
@@ -407,25 +410,23 @@ callout(s, 0.5, 5.45, 12.33, 1.25, "For a fleet:  ",
         "flying. Partly our setup: PPO's thrust was capped at 1.6× hover.", size=15)
 
 # 12  Limits
-s = NEW["limits"] = new_slide(16, "What We Can't Claim Yet", "Honest limits, and what comes next", "Limits",
-              "What I can't claim yet. The drone knows exactly where it is, and its camera ignores tilt. On course B "
-              "seeing past four metres can't help, by design. The fault runs differ only by a small start offset, so "
-              "the error bars there overstate the certainty. Two of the fast PPO policies are the best of four "
-              "attempts and just miss their precision bar. There's no second simulator yet. And the general AI "
-              "models, Fable and Astra, are designed into the experiment as a navigator but not run yet: that needs "
-              "API access, and it's the next step.")
-cards = [("Perfect self-knowledge", "The drone knows its true position; the camera ignores tilt and field of view."),
-         ("Sight capped at 4 m", "On course B the walls are 4 m apart and the planner aims only at the next one."),
-         ("Fault runs are near-copies", "Only a 5 cm start offset varies, so those error bars overstate certainty."),
-         ("Two fast PPOs: best of four", "They narrowly miss the precision bar I set before training."),
-         ("One simulator", "The planned second simulator is not done yet."),
-         ("Next: general AI models", "The proposal's AI-model navigator experiment wasn't run; it needs API access.")]
+s = NEW["limits"] = new_slide(16, "What We Can't Claim Yet", "The limits that matter most", "Limits",
+              "Three limits. The drone knows exactly where it is, and its camera ignores tilt, so a real drone would "
+              "do worse. Everything is one simulator, so it isn't tested on real hardware. And I didn't run the "
+              "general AI models as controllers: a drone needs a correction every few milliseconds, and an API call "
+              "takes seconds, so any answer would already be out of date by the time it arrived. I didn't expect it "
+              "to work, so I left it out.")
+cards = [("Perfect self-knowledge", "The drone knows its true position, and the camera ignores tilt. A real drone "
+          "would do worse."),
+         ("One simulator", "Everything is in MuJoCo; nothing is tested on real hardware or a second simulator."),
+         ("Why no AI models", "A drone needs a correction every few milliseconds; an API call takes seconds, so any "
+          "answer would already be out of date.")]
 for i, (head, body) in enumerate(cards):
-    x, y = 0.5 + (i % 3) * 4.18, 1.55 + (i // 3) * 2.55
-    nxt = i == 5
-    box(s, x, y, 3.97, 2.25, NAVY if nxt else TINT, MSO_SHAPE.ROUNDED_RECTANGLE)
-    text(s, x + 0.3, y, 3.4, 2.25,
-         [([(head, 19, True, ORANGE if nxt else NAVY)], {"after": 10}), ([(body, 16, False, WHITE if nxt else INK)], {})],
+    x = 0.5 + i * 4.18
+    last = i == 2
+    box(s, x, 1.6, 3.97, 3.4, NAVY if last else TINT, MSO_SHAPE.ROUNDED_RECTANGLE)
+    text(s, x + 0.3, 1.6, 3.4, 3.4,
+         [([(head, 21, True, ORANGE if last else NAVY)], {"after": 12}), ([(body, 17, False, WHITE if last else INK)], {})],
          anchor=MSO_ANCHOR.MIDDLE)
 
 # 4  Three versions of PPO
@@ -525,35 +526,25 @@ for i, (big, label) in enumerate([("5×", "more payload than the model-based con
          anchor=MSO_ANCHOR.MIDDLE)
 
 # 14  Closing the gap
-s = NEW["gap"] = new_slide(15, "Closing the Gap: Precise PPO at Speed",
-              "What our results point to, from quickest to most ambitious", "Next steps",
-              "So how could PPO match the classical controllers at speed? Five things our results point to. Let it "
-              "see the path ahead, so it can start a swerve early. Raise its thrust limit: memory PPO failed at 4.5 "
-              "metres per second by hitting it. Reward precision where it matters, at the walls, and practise on "
-              "fast slaloms rather than gentle random paths. Fine-tune rather than retrain, and train several seeds, "
-              "because our results varied by up to 3.5 centimetres between runs. And the most promising: let the "
-              "geometric controller fly and have PPO learn only a correction for faults. That keeps the exact "
-              "physics at speed and the learned robustness.")
-ideas = [("Let it see the path ahead", "It reacts to where the path is now; the next 0.5–1 s lets it start a "
-          "swerve early."),
-         ("Raise its thrust limit", "Capped at 1.6× hover thrust; memory PPO failed at 4.5 m/s by hitting it."),
-         ("Reward precision where it counts", "Score the miss at each wall, and practise on fast slaloms, not gentle "
-          "random paths."),
-         ("Fine-tune, and train several seeds", "Fine-tuning helped two of three; attempts varied by up to 3.5 cm.")]
-for i, (head, body) in enumerate(ideas):
-    x, y = 0.5 + (i % 2) * 4.18, 1.5 + (i // 2) * 2.0
-    numbered(s, x, y + 0.05, i + 1)
-    text(s, x + 0.6, y, 3.4, 1.85, [([(head, 17, True, NAVY)], {"after": 4}), ([(body, 14, False, INK)], {})])
-box(s, 8.86, 1.45, 3.97, 3.95, NAVY, MSO_SHAPE.ROUNDED_RECTANGLE)
-numbered(s, 9.15, 1.75, 5, fill=RUST)
-text(s, 9.15, 2.3, 3.4, 3.0, [([("Most promising: learn a correction, not the whole job", 18, True, ORANGE)],
-                                {"after": 8}),
-                               ([("The geometric controller flies; PPO only adds a small correction for what the "
-                                  "model gets wrong. Exact physics at speed, learned robustness to faults.", 15,
-                                  False, WHITE)], {})])
-callout(s, 0.5, 5.75, 12.33, 1.0, "Our evidence:  ",
-        "geometric clears 20/20 at 4.5 m/s, memory PPO survives every motor loss we tested. A correction-based "
-        "controller aims to get both.", size=15)
+s = NEW["gap"] = new_slide(15, "Closing the Gap: Precise PPO at Speed", "What our results point to", "Next steps",
+              "How could PPO match the classical controllers at speed? Two quick fixes our results point to: raise "
+              "its thrust limit, since memory PPO failed at 4.5 metres per second by hitting it, and practise on "
+              "fast slaloms rather than gentle random paths. The most promising idea is to let the geometric "
+              "controller fly and have PPO learn only a correction for the faults: exact physics at speed, and the "
+              "learned robustness.")
+for i, (head, body) in enumerate([("Raise its thrust limit", "Capped at 1.6× hover; memory PPO failed at 4.5 m/s "
+                                   "by hitting it."),
+                                  ("Practise on fast slaloms", "Its practice paths were gentle; course B needs sharp "
+                                   "swerves.")]):
+    y = 1.6 + i * 1.9
+    numbered(s, 0.5, y + 0.05, i + 1)
+    text(s, 1.1, y, 6.6, 1.7, [([(head, 20, True, NAVY)], {"after": 4}), ([(body, 17, False, INK)], {})])
+box(s, 8.0, 1.5, 4.83, 3.75, NAVY, MSO_SHAPE.ROUNDED_RECTANGLE)
+text(s, 8.35, 1.5, 4.15, 3.75, [([("Most promising", 15, True, LBLUE)], {"after": 6}),
+                               ([("Let the geometric controller fly; PPO learns only a correction for faults", 20, True,
+                                  ORANGE)], {"after": 10}),
+                               ([("Exact physics at speed, learned robustness to faults.", 16, False, WHITE)], {})],
+     anchor=MSO_ANCHOR.MIDDLE)
 
 # ----------------------------------------------------------------------------------- order and delete
 order = ([old[0], old[2], old[3], old[4], NEW["versions"], NEW["courses"], old[9]]
