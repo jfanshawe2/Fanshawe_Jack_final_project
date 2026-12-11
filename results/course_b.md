@@ -45,3 +45,42 @@ Needed preview (shortest D from which success stays >= 50% at every longer D; ru
 - ppo_many: never
 - ppo: 4 m (1.14 s)
 - ppo_memory: 4 m (1.14 s)
+
+### weather_slow (weather level (V = 1.5 m/s))
+
+| controller | clear | fog | rain | dense_fog | night_lit | smoke |
+|---|---|---|---|---|---|---|
+| geometric | 20/20 (3.0) | 20/20 (3.0) | 20/20 (3.0) | 20/20 (3.0) | 20/20 (3.0) | 20/20 (3.0) |
+| lqr | 20/20 (3.0) | 20/20 (3.0) | 20/20 (3.0) | 20/20 (3.0) | 20/20 (3.0) | 20/20 (3.0) |
+| mppi | 20/20 (3.0) | 20/20 (3.0) | 20/20 (3.0) | 20/20 (3.0) | 20/20 (3.0) | 20/20 (3.0) |
+| ppo | 20/20 (3.0) | 20/20 (3.0) | 20/20 (3.0) | 20/20 (3.0) | 20/20 (3.0) | 20/20 (3.0) |
+| ppo_many | 20/20 (3.0) | 20/20 (3.0) | 20/20 (3.0) | 20/20 (3.0) | 20/20 (3.0) | 18/20 (2.9) |
+| ppo_memory | 20/20 (3.0) | 20/20 (3.0) | 20/20 (3.0) | 20/20 (3.0) | 20/20 (3.0) | 20/20 (3.0) |
+
+### preview_slow (preview distance D [m] (perfect sensor, V = 1.5 m/s))
+
+| controller | 0.5 | 1 | 2 | 3 | 4 | 6 | 8 |
+|---|---|---|---|---|---|---|---|
+| geometric | 0/20 (0.3) | 3/20 (1.4) | 20/20 (3.0) | 20/20 (3.0) | 20/20 (3.0) | 20/20 (3.0) | 20/20 (3.0) |
+| lqr | 0/20 (0.4) | 9/20 (2.0) | 20/20 (3.0) | 20/20 (3.0) | 20/20 (3.0) | 20/20 (3.0) | 20/20 (3.0) |
+| mppi | 0/20 (0.2) | 0/20 (0.2) | 20/20 (3.0) | 20/20 (3.0) | 20/20 (3.0) | 20/20 (3.0) | 20/20 (3.0) |
+| ppo | 0/20 (0.2) | 1/20 (0.7) | 20/20 (3.0) | 20/20 (3.0) | 20/20 (3.0) | 20/20 (3.0) | 20/20 (3.0) |
+| ppo_many | 0/20 (0.2) | 0/20 (0.7) | 12/20 (2.2) | 20/20 (3.0) | 20/20 (3.0) | 20/20 (3.0) | 20/20 (3.0) |
+| ppo_memory | 0/20 (0.3) | 0/20 (0.8) | 17/20 (2.9) | 20/20 (3.0) | 20/20 (3.0) | 20/20 (3.0) | 20/20 (3.0) |
+
+Needed preview (shortest D from which success stays >= 50% at every longer D; rule fixed before results, SPEC 10.4):
+
+- geometric: 2 m (1.33 s)
+- lqr: 2 m (1.33 s)
+- mppi: 2 m (1.33 s)
+- ppo: 2 m (1.33 s)
+- ppo_many: 2 m (1.33 s)
+- ppo_memory: 2 m (1.33 s)
+
+### 100% success up to (SPEC 10.9: last level with all runs succeeding, at it and every milder one)
+
+| condition | geometric | lqr | mppi | ppo_many | ppo | ppo_memory |
+|---|---|---|---|---|---|---|
+| speed | 4.5 m/s | 2.5 m/s | 2.5 m/s | 1.5 m/s | 1.5 m/s | 1.5 m/s |
+| weather_slow | smoke | smoke | smoke | night lit | smoke | smoke |
+| preview_slow | 2 m | 2 m | 2 m | 3 m | 2 m | 3 m |

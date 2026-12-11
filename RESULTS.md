@@ -179,3 +179,14 @@ level; success = all three walls cleared. Full tables: `results/course_b.md`; pl
 - **Many drones uses w_ψ = 1.0; the other two use 0.5.**
 - **Planner detail:** after a switch to a wall that already had an estimate, the next frame is still treated as a
   first sighting. That is one extra forced re-plan per wall, harmless with a perfect sensor.
+
+### Course B, 100% success up to (each condition pushed alone from 1.5 m/s, clear weather, full sight)
+
+| Condition | Geometric | LQR | MPPI | PPO one drone | PPO many drones | PPO memory |
+|---|---|---|---|---|---|---|
+| Speed (clear weather) | 4.5 m/s | 2.5 m/s | 2.5 m/s | 1.5 m/s | 1.5 m/s | 1.5 m/s |
+| Weather (at 1.5 m/s) | smoke | smoke | smoke | smoke | night | smoke |
+| Sight, shortest (at 1.5 m/s) | 2 m | 2 m | 2 m | 2 m | 3 m | 3 m |
+
+At 1.5 m/s weather barely matters (smoke is the worst level), and about 2 m of sight (1.3 s of warning) is enough
+for most controllers. Speed separates them: only geometric stays perfect up to 4.5 m/s (SPEC 10.9, DEV_LOG 6b).

@@ -24,13 +24,20 @@ MODELS = ROOT / "models"
 SPEEDS = [1.5, 2.5, 3.5, 4.5]
 V_FIXED = 3.5                      # E4 and E5 speed, fixed before results (SPEC 10.4)
 DISTANCES = [1, 2, 3, 4, 6, 8]
+V_SLOW = 1.5                       # baseline sweeps at the speed every controller passed (SPEC 10.9)
+DISTANCES_SLOW = [0.5, 1, 2, 3, 4, 6, 8]
+SEVERITY = ["clear", "fog", "rain", "dense_fog", "night_lit", "smoke"]   # mildest to worst (SPEC 10.9)
 EXPERIMENTS = {
     "speed": {f"{v:g}": (v, WEATHER["clear"]) for v in SPEEDS},
     "weather": {lb: (V_FIXED, spec) for lb, spec in WEATHER.items()},
     "preview": {f"{d:g}": (V_FIXED, perfect(d)) for d in DISTANCES},
+    "weather_slow": {lb: (V_SLOW, WEATHER[lb]) for lb in SEVERITY},
+    "preview_slow": {f"{d:g}": (V_SLOW, perfect(d)) for d in DISTANCES_SLOW},
 }
 XLABEL = {"speed": "cruise speed V [m/s] (clear weather)", "preview": f"preview distance D [m] (perfect sensor, "
-          f"V = {V_FIXED} m/s)", "weather": f"weather level (V = {V_FIXED} m/s)"}
+          f"V = {V_FIXED} m/s)", "weather": f"weather level (V = {V_FIXED} m/s)",
+          "weather_slow": f"weather level (V = {V_SLOW} m/s)",
+          "preview_slow": f"preview distance D [m] (perfect sensor, V = {V_SLOW} m/s)"}
 
 
 # fast PPO policies (SPEC 10.6); module level so worker processes can receive them
@@ -61,7 +68,7 @@ def counts(rows, labels, key="success"):
 def plot(exp, store):
     labels = list(EXPERIMENTS[exp])
     fig, axs = plt.subplots(1, 2, figsize=(13, 4.4))
-    xs = [float(lb) for lb in labels] if exp != "weather" else list(range(len(labels)))
+    xs = [float(lb) for lb in labels] if not exp.startswith("weather") else list(range(len(labels)))
     for name, rows in store.items():
         ks = counts(rows, labels)
         rate = [k / n for k, n in ks]
@@ -77,7 +84,7 @@ def plot(exp, store):
                title=f"Course B, {exp}: success ({n} runs, Wilson 95%)")
     axs[1].set(xlabel=XLABEL[exp], ylabel="walls passed (mean of 0-3)*", ylim=(-0.1, 3.1),
                title=f"Course B, {exp}: walls whose x the drone crossed before its first contact")
-    if exp == "weather":
+    if exp.startswith("weather"):
         for ax in axs:
             ax.set_xticks(xs, labels, fontsize=8)
     axs[0].legend(fontsize=8, loc="lower left")
@@ -102,23 +109,40 @@ def summary(stores):
                 w = np.mean([x["walls_passed"] for x in rows if x["label"] == lb])
                 cells.append(f"{k}/{n} ({w:.1f})")
             lines.append(f"| {name} | " + " | ".join(cells) + " |")
-        if exp == "preview":
+        if exp.startswith("preview"):
+            dists = DISTANCES if exp == "preview" else DISTANCES_SLOW
+            vv = V_FIXED if exp == "preview" else V_SLOW
             lines += ["", "Needed preview (shortest D from which success stays >= 50% at every longer D; rule fixed "
                       "before results, SPEC 10.4):", ""]
             for name, rows in store.items():
                 need = None
-                for d, (k, n) in zip(reversed(DISTANCES), reversed(counts(rows, labels))):
+                for d, (k, n) in zip(reversed(dists), reversed(counts(rows, labels))):
                     if k / n < 0.5:
                         break
                     need = d
-                lines.append(f"- {name}: {'never' if need is None else f'{need:g} m ({need / V_FIXED:.2f} s)'}")
+                lines.append(f"- {name}: {'never' if need is None else f'{need:g} m ({need / vv:.2f} s)'}")
         lines.append("")
+    if all(e in stores for e in ("speed", "weather_slow", "preview_slow")):
+        lines += ["### 100% success up to (SPEC 10.9: last level with all runs succeeding, at it and every milder one)",
+                  "", "| condition | " + " | ".join(stores["speed"]) + " |", "|---|" + "---|" * len(stores["speed"])]
+        for exp, order, fmt in (("speed", list(EXPERIMENTS["speed"]), lambda v: f"{v} m/s"),
+                                ("weather_slow", SEVERITY, lambda v: v.replace("_", " ")),
+                                ("preview_slow", [f"{d:g}" for d in reversed(DISTANCES_SLOW)], lambda v: f"{v} m")):
+            cells = []
+            for name in stores["speed"]:
+                last = None
+                for lb, (k, n) in zip(order, counts(stores[exp].get(name, []), order)):
+                    if n == 0 or k < n:
+                        break
+                    last = lb
+                cells.append("none" if last is None else fmt(last))
+            lines.append(f"| {exp} | " + " | ".join(cells) + " |")
     return "\n".join(lines)
 
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--experiment", choices=["speed", "weather", "preview", "all"], default="all")
+    ap.add_argument("--experiment", choices=list(EXPERIMENTS) + ["all"], default="all")
     ap.add_argument("--controllers", nargs="+", default=list(FACTORIES), choices=list(FACTORIES))
     ap.add_argument("--runs", type=int, default=20)
     ap.add_argument("--processes", type=int, default=9)

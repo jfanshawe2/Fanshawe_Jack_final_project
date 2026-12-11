@@ -348,28 +348,35 @@ callout(s, 6.83, 5.4, 6.0, 1.3, "Weather:  ", "smoke and night (2.5–3 m of sig
 
 # 13  Course B: where every run still succeeded
 s = NEW["bfirst"] = new_slide(13, "Course B: Where Every Run Still Succeeded",
-              "Fastest speed at which all 20 runs cleared every wall, at that speed and every slower one",
+              "Each condition pushed alone from 1.5 m/s, clear weather, full sight, where every controller is perfect",
               "Results 3 of 3",
-              "Same strict idea for course B: the fastest speed where every run still got through. The geometric "
-              "controller never lost a run, even at 4.5 metres per second. LQR and MPPI are perfect up to 2.5 and "
-              "lose their first runs at 3.5. All three PPOs are only perfect at 1.5 and already lose runs at 2.5. "
-              "At 3.5 metres per second only the geometric controller is still perfect in any condition: up to dense "
-              "fog, and with as little as 4 metres of sight.")
-rows = [["Controller", "100% success up to", "First run lost at", "At 3.5 m/s, still 100% in"],
-        ["Geometric", "4.5 m/s (all speeds)", "never", "weather up to dense fog; sight down to 4 m"],
-        ["LQR", "2.5 m/s", "3.5 m/s", "nothing: loses runs even in clear weather"],
-        ["MPPI", "2.5 m/s", "3.5 m/s", "nothing"],
-        ["PPO one drone", "1.5 m/s", "2.5 m/s", "nothing"],
-        ["PPO many drones", "1.5 m/s", "2.5 m/s", "nothing"],
-        ["PPO memory", "1.5 m/s", "2.5 m/s", "nothing"]]
-table(s, 0.5, 1.45, 12.33, 3.7, rows, [2.6, 2.65, 2.3, 4.78], size=16, left_cols=(0, 3),
-      cell_fill=lambda r, c, v: (GOOD, True, NAVY) if r == 1 and c in (1, 2, 3) else
-      (BAD, True, RUST) if c == 2 and v == "2.5 m/s" else None)
-caption(s, 0.5, 5.22, 12.33, "Clear weather, 20 runs per speed, speeds tested 1.5, 2.5, 3.5, 4.5 m/s. Weather and sight "
-        "were only tested at 3.5 m/s.")
-callout(s, 0.5, 5.65, 12.33, 1.05, "In short:  ",
-        "geometric never lost a run; LQR and MPPI are perfect up to 2.5 m/s; every PPO already loses runs at 2.5 m/s.",
-        size=16)
+              "The same strict table for course B: each condition pushed on its own from the easy baseline, 1.5 "
+              "metres per second in clear weather, where every controller is perfect. Speed separates them most: "
+              "the geometric controller never lost a run up to 4.5, LQR and MPPI are perfect to 2.5, every PPO only "
+              "at 1.5. At the slow speed, weather barely matters: everyone except PPO many drones is perfect even in "
+              "smoke. And most controllers need two metres of sight, about one and a third seconds of warning; the "
+              "many-drones and memory PPOs need three.")
+rows = [["100% success up to", "What it is", "Geometric", "LQR", "MPPI", "PPO one drone", "PPO many drones",
+         "PPO memory"],
+        ["Speed", "Cruise speed through the three walls (clear weather)", "4.5 m/s", "2.5 m/s", "2.5 m/s",
+         "1.5 m/s", "1.5 m/s", "1.5 m/s"],
+        ["Weather", "Camera noise, dropped frames and delay (at 1.5 m/s)", "smoke", "smoke", "smoke", "smoke",
+         "night", "smoke"],
+        ["Sight (shortest)", "How far ahead it can see (at 1.5 m/s)", "2 m", "2 m", "2 m", "2 m", "3 m", "3 m"]]
+bestb = {1: {1}, 2: {1, 2, 3, 4, 6}, 3: {1, 2, 3, 4}}
+table(s, 0.5, 1.45, 12.33, 2.9, rows, [1.75, 3.2, 1.15, 1.0, 1.0, 1.35, 1.48, 1.4], size=14, left_cols=(0, 1),
+      cell_fill=lambda r, c, v: (GOOD, True, NAVY) if (c - 1) in bestb[r] else
+      ((WHITE if r % 2 else TINT), False, GREY) if c == 1 else None)
+caption(s, 0.5, 4.42, 12.33, "Shaded = best in its row. Weather from mildest to worst: clear, fog, rain, dense fog, "
+        "night, smoke (smoke = perfect even at the worst level). 20 runs per level.")
+for i, (big, label) in enumerate([("4.5 m/s", "geometric never lost a run at any speed; every PPO loses runs from "
+                                   "2.5 m/s"),
+                                  ("smoke", "at 1.5 m/s weather barely matters: five of six perfect even in smoke"),
+                                  ("2 m", "of sight (about 1.3 s of warning) is enough for most at 1.5 m/s")]):
+    x = 0.5 + i * 4.18
+    box(s, x, 4.95, 3.97, 1.75, TINT, MSO_SHAPE.ROUNDED_RECTANGLE)
+    text(s, x + 0.25, 4.95, 3.5, 1.75, [([(big, 28, True, BLUE)], {"after": 2}), ([(label, 14, False, INK)], {})],
+         anchor=MSO_ANCHOR.MIDDLE)
 
 # 11  The trade-off
 s = NEW["trade"] = new_slide(14, "The Trade-Off", "No controller wins both tests", "Takeaway",

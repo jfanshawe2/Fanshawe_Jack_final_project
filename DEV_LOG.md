@@ -682,3 +682,22 @@ separate agent from the SPEC.
   - **Geometric's dominance:** scoped to the nominal drone with its true state.
   - **Extra forced re-plan after a switch to a known estimate:** disclosed, not changed (changing it would need a
     re-run).
+
+### Stage 6b: baseline sweeps at 1.5 m/s (student request, 2026-12-10)
+
+SPEC 10.9 was committed before the runs. Weather (6 levels) and sight (0.5–8 m) were swept at 1.5 m/s, the speed at
+which every controller scored 20/20, so course B gets the same "100% success up to" table as the faults.
+
+| Controller | Weather at 1.5 m/s (clear → smoke) | Sight at 1.5 m/s (0.5, 1, 2, 3+ m) |
+|---|---|---|
+| geometric | 20, 20, 20, 20, 20, 20 | 0, 3, 20, 20 |
+| lqr | 20, 20, 20, 20, 20, 20 | 0, 9, 20, 20 |
+| mppi | 20, 20, 20, 20, 20, 20 | 0, 0, 20, 20 |
+| ppo (fast) | 20, 20, 20, 20, 20, 20 | 0, 1, 20, 20 |
+| ppo_many (fast) | 20, 20, 20, 20, 20, 18 | 0, 0, 12, 20 |
+| ppo_memory (fast) | 20, 20, 20, 20, 20, 20 | 0, 0, 17, 20 |
+
+100% success up to:
+- speed: geometric 4.5, LQR 2.5, MPPI 2.5, every PPO 1.5 m/s;
+- weather at 1.5 m/s: smoke (the worst level) for all except PPO many drones (night);
+- sight at 1.5 m/s: 2 m for geometric, LQR, MPPI and PPO one drone; 3 m for PPO many drones and memory.
