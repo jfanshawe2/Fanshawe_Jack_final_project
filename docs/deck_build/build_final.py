@@ -228,19 +228,30 @@ s = NEW["checks"] = new_slide(7, "What the Checks Caught", "Every stage's review
               "shared path planner, which turns the camera's guess of where the opening is into the path every "
               "controller follows, kept re-planning on noisy night frames until the path swung 15 metres sideways. "
               "I only spotted it because all six controllers crashed on exactly the same runs. Reviewers also caught me overstating results three times.")
-rows = [["What went wrong", "How it showed up", "What caught it"],
-        ["Controllers read the drone's state one step late", "Free-fall check slightly off",
-         "Review agent, stage 1"],
-        ["Motor-lag model blew up for very short lags", "Infinite thrust mid-training", "Smoke test, stage 4"],
-        ["PPO flew the opening turned 40°", "Half the clearance; wind limit only 3 m/s",
-         "Review agent, stage 4 (fixed: 6 m/s)"],
-        ["The moved wall wasn't solid", "A blind drone \"passed\" 44 cm off-centre", "My check of first results"],
-        ["Shared path planner swung the path 15 m sideways", "All six controllers crashed on the same runs",
-         "Pattern too clean, stage 5"]]
-table(s, 0.5, 1.45, 12.33, 3.75, rows, [4.3, 4.5, 3.53], size=15)
-callout(s, 0.5, 5.5, 12.33, 1.2, "Plus:  ",
-        "reviewers caught me overstating results three times, such as \"best of all six\" and a clearance figure "
-        "applied to the wrong axis. Each correction is in the log.")
+rows = [["Bug", "What actually went wrong", "How we spotted it", "Fix"],
+        ["Controllers steered late",
+         "Each step, the controller was handed the drone's position and speed from before the last 2 ms update, so "
+         "it always steered on slightly old information", "Free-fall check slightly off; review agent traced it",
+         "Update the state first, then ask the controller"],
+        ["Motor-lag model blew up",
+         "The lag formula is unstable for lags under 1 ms. Random training drones sometimes got one, and the thrust "
+         "grew without limit", "Infinite thrust mid-training", "Exact lag formula, stable for any lag"],
+        ["PPO flew sideways",
+         "Its reward never mentioned heading, so it flew the opening turned 40°. A turned drone is wider across the "
+         "gap: clearance fell from 9 cm to 4 cm", "Review agent: wind limit only 3\u00a0m/s",
+         "Heading term in the reward: wind limit 6 m/s"],
+        ["The moved wall wasn't solid",
+         "MuJoCo pre-computes a collision map of fixed objects. After we moved the wall blocks it still checked the "
+         "old positions, so the drone flew through the new wall", "A blind drone \"passed\" 44 cm off-centre",
+         "Rebuild the collision map after moving the walls"],
+        ["Path planner swung 15 m",
+         "One noisy night frame put the wall twice as far away. Re-planning every frame, in ever-shorter windows, "
+         "fed back until the path swung 15 m sideways", "All six controllers crashed on the same runs",
+         "Outlier filter, swerve limit, commit near the wall"]]
+table(s, 0.5, 1.4, 12.33, 4.55, rows, [2.1, 5.35, 2.6, 2.28], size=13, left_cols=(0, 1, 2, 3))
+callout(s, 0.5, 6.15, 12.33, 0.65, "Plus:  ",
+        "reviewers caught me overstating results three times (e.g. \"best of all six\"); each correction is in the "
+        "log.", size=14)
 
 # 7  Breaking points
 s = NEW["faults"] = new_slide(8, "Results: When the Drone Is Wrong",
