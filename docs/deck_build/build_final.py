@@ -239,9 +239,9 @@ callout(s, 0.5, 5.85, 12.33, 0.85, "Plus:  ",
         "reviewers caught me overstating results three times; each correction is in the log.", size=15)
 
 # 7  Breaking points
-s = NEW["faults"] = new_slide(8, "Results: When the Drone Is Wrong",
+s = NEW["faults"] = new_slide(8, "Course A: When the Drone Is Wrong",
               "The first fault level at which most of a controller's runs fail (higher is better)",
-              "Results 1 of 3",
+              "Course A: drone wrong",
               "First result: the faults. Each number is how much of a fault a controller survives before more than "
               "half its runs fail, so higher is better. The classical controllers sag under payload because they "
               "trust their model. MPPI, which plans ahead, handles timing faults best. And PPO trained with memory "
@@ -268,9 +268,9 @@ for i, (head, body) in enumerate([("PPO with memory", "never the worst; best or 
          anchor=MSO_ANCHOR.MIDDLE)
 
 # 8  How far ahead it must see
-s = NEW["preview"] = new_slide(10, "How Far Ahead It Must See",
+s = NEW["preview"] = new_slide(10, "Course A: How Far Ahead It Must See",
               "The opening is hidden in a new place every run; the drone only learns where once its camera sees it",
-              "Results 2 of 3",
+              "Course A: sight",
               "Second: how far ahead does each controller need to see? Each run hides the opening somewhere new, and "
               "a simulated stereo camera, modelled on a real RealSense, only sees it within a set distance. Below "
               "about a metre everyone hits the wall; from about one and a half to two metres everyone gets through. "
@@ -291,9 +291,9 @@ text(s, 8.6, 4.8, 4.2, 0.8, [([("Below 1 m the planner, not the controller, sets
                                  "need the most warning.", 13, False, GREY, True)], {})])
 
 # 9  Course B
-s = NEW["courseb"] = new_slide(11, "Course B: Faster and Harder",
-              "Three hidden openings 4 m apart, flown at 1.5 to 4.5 m/s with the same camera and weather",
-              "Results 3 of 3",
+s = NEW["courseb"] = new_slide(11, "Course B: When the Job Gets Hard",
+              "Normal drone, harder job: three hidden openings 4 m apart, flown at 1.5 to 4.5 m/s",
+              "Course B: job hard",
               "Because the first course was too easy for weather to matter, I built a harder one: three walls, each "
               "with its own hidden opening, up to a metre apart sideways, flown at a constant speed from 1.5 up to "
               "4.5 metres per second, which is the range of published narrow-gap flights. Same camera, filter and "
@@ -312,8 +312,8 @@ for i, (head, body) in enumerate([("Three hidden openings", "up to 1 m apart sid
     text(s, 9.6, y - 0.02, 3.25, 1.3, [([(head, 17, True, NAVY)], {"after": 3}), ([(body, 14, False, INK)], {})])
 
 # 10  Speed and weather now matter
-s = NEW["speed"] = new_slide(12, "Speed and Weather Now Matter", "Runs out of 20 that cleared all three walls (higher is better)",
-              "Results 3 of 3",
+s = NEW["speed"] = new_slide(12, "Course B: Speed and Weather Now Matter", "Runs out of 20 that cleared all three walls (higher is better)",
+              "Course B: job hard",
               "And now speed and weather matter. At 1.5 metres per second everyone clears all three walls. By 3.5 "
               "only the geometric controller clears every run, and at 4.5 MPPI and two of the PPOs collapse. Smoke "
               "and night leave only two and a half to three metres of sight, under the three to four metres needed at "
@@ -349,7 +349,7 @@ callout(s, 6.83, 5.4, 6.0, 1.3, "Weather:  ", "smoke and night (2.5–3 m of sig
 # 13  Course B: where every run still succeeded
 s = NEW["bfirst"] = new_slide(13, "Course B: Where Every Run Still Succeeded",
               "Each condition pushed alone from 1.5 m/s, clear weather, full sight, where every controller is perfect",
-              "Results 3 of 3",
+              "Course B: job hard",
               "The same strict table for course B: each condition pushed on its own from the easy baseline, 1.5 "
               "metres per second in clear weather, where every controller is perfect. Speed separates them most: "
               "the geometric controller never lost a run up to 4.5, LQR and MPPI are perfect to 2.5, every PPO only "
@@ -463,7 +463,7 @@ callout(s, 0.5, 5.5, 12.33, 0.95, "Why it matters:  ",
 
 # 5  The two courses
 s = NEW["courses"] = new_slide(5, "The Two Courses",
-              "Course A for faults, sight and weather; course B for speed. Where marked, openings are placed at random",
+              "Course A asks: is the drone wrong? Course B asks: is the job hard? Both test sight and weather",
               "Setup",
               "We flew two courses. Course A has one wall, flown at about 1.4 metres per second. For the fault tests "
               "the opening sits in the centre and the drone flies through gusty wind. For the sight and weather tests "
@@ -478,11 +478,11 @@ picture(s, f"{RES}/course_b_render.png", 6.83, 1.45, w=6.0, h=3.0,
         alt="Course B in MuJoCo: three walls with randomly placed openings")
 caption(s, 0.5, 4.5, 6.0, "Course A in MuJoCo (our render)")
 caption(s, 6.83, 4.5, 6.0, "Course B, one random layout (our render); flown path orange")
-for x, head, lines in ((0.5, "Course A: one wall, about 1.4 m/s",
+for x, head, lines in ((0.5, "Course A, is the drone wrong? One wall, 1.4 m/s",
                         [("Fault tests:  ", "opening fixed in the centre, gusty wind"),
                          ("Sight and weather tests:  ", "opening placed at random every run (up to 0.5 m sideways, "
                           "0.2 m up or down)")]),
-                       (6.83, "Course B: three walls 4 m apart, 1.5–4.5 m/s",
+                       (6.83, "Course B, is the job hard? Three walls, 1.5–4.5 m/s",
                         [("Every run:  ", "each opening placed at random, independently"),
                          ("So:  ", "consecutive openings can be 1 m apart sideways, a slalom at speed")])):
     paras = [([(head, 18, True, NAVY)], {"after": 6})]
@@ -493,9 +493,9 @@ callout(s, 0.5, 6.25, 12.33, 0.6, "Fails if:  ",
         "setting.", size=14)
 
 # 9  Last level passed, in real units
-s = NEW["lastlevel"] = new_slide(9, "Where Every Run Still Succeeded",
+s = NEW["lastlevel"] = new_slide(9, "Course A: Where Every Run Still Succeeded",
               "The highest fault level at which all 10 runs succeeded, at that level and every level below "
-              "(higher is better)", "Results 1 of 3",
+              "(higher is better)", "Course A: drone wrong",
               "Here's the strict version: the highest level where every single run succeeded, at that level and "
               "every level below, in real units. The classical controllers and MPPI only carry 0.13 kilograms "
               "extra on a 1.3 kilogram drone without losing a run; every PPO carries 0.66. The one-drone and "
